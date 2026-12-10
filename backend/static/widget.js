@@ -20,6 +20,7 @@
       border-radius: 50%;
       background: var(--rb-color, #6c63ff);
       border: none; cursor: pointer;
+      padding: 0;  /* los temas del sitio anfitrión suelen dar padding a todo <button> y aplastan el ícono */
       box-shadow: 0 4px 20px rgba(0,0,0,0.25);
       display: flex; align-items: center; justify-content: center;
       font-size: 24px;
@@ -92,6 +93,7 @@
     .rb-dot { width: 6px; height: 6px; border-radius: 50%; background: #4ade80; animation: rbBlink 2s infinite; }
     @keyframes rbBlink { 0%,100% { opacity:1; } 50% { opacity:0.4; } }
     #rb-close-btn {
+      padding: 0;
       background: rgba(255,255,255,0.15); border: none; cursor: pointer;
       color: #fff; width: 28px; height: 28px; border-radius: 50%;
       font-size: 16px; display: flex; align-items: center; justify-content: center;
@@ -264,6 +266,7 @@
     }
     #rb-input:focus { border-color: var(--rb-color, #6c63ff); }
     #rb-send {
+      padding: 0;
       width: 38px; height: 38px; border-radius: 50%;
       background: var(--rb-color, #6c63ff);
       border: none; cursor: pointer;
@@ -273,6 +276,7 @@
     #rb-send:hover { filter: brightness(1.1); transform: scale(1.05); }
     #rb-send svg { width: 16px; height: 16px; }
     #rb-attach {
+      padding: 0;
       width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0;
       background: #f0f0f5; border: none; cursor: pointer; font-size: 16px;
       display: flex; align-items: center; justify-content: center; transition: background 0.15s;

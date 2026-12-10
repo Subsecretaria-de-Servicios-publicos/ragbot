@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     MAX_CONTEXT_TOKENS: int = 4000
 
     ALLOWED_ORIGINS: str = "http://localhost:3000"
+    # Patrón (regex) para autorizar familias de dominios, además de la lista de arriba. Tiene que
+    # coincidir con el origen completo. Vacío = apagado.
+    ALLOWED_ORIGIN_REGEX: str = ""
     ALLOWED_METHODS: str = "GET,POST,PUT,DELETE,OPTIONS"
     ALLOWED_HEADERS: str = "*"
 
