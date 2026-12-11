@@ -34,8 +34,8 @@ su **rol**:
 |---|---|
 | **Viewer** (visualizador) | Ver los bots a los que tiene acceso, sus conversaciones, estadísticas y consultas. No modifica nada. |
 | **Operator** (operador) | Todo lo de viewer, más: editar la personalidad del bot (nombre, descripción, bienvenida, system prompt, contacto, preguntas de ejemplo), subir y borrar documentos y archivos descargables, y marcar consultas como resueltas. |
-| **Admin** | Todo lo de operador, más: crear y borrar bots, configurar el modelo de IA y la API key del bot, el límite de gasto, el RAG (Top K y umbral), la publicación del bot, asignar accesos a otros usuarios y crear API keys de acceso al chat. Ve **todos** los bots. |
-| **Superadmin** | Todo lo anterior, más: crear y editar usuarios, administrar los proveedores de IA globales, subir los logos institucionales (Gobierno y Modernización) y ver el listado global de consultas de todos los bots. |
+| **Admin** | Todo lo de operador, más: crear y borrar bots, configurar el modelo de IA y la API key del bot, el límite de gasto, el RAG (Top K y umbral), la publicación del bot, asignar accesos a otros usuarios y crear API keys de acceso al chat. Igual que el resto, ve **solo** los bots de los que es dueño o que tiene asignados. |
+| **Superadmin** | Todo lo anterior sobre **todos** los bots, más: crear y editar usuarios, administrar los proveedores de IA globales, subir los logos institucionales (Gobierno y Modernización) y ver el listado global de consultas de todos los bots. |
 
 **Alcance por bot:** un operador o viewer solo ve y edita los bots que **creó** o a los que
 fue **asignado** (ver sección 12). Dentro de un bot asignado, un operador puede editar los
@@ -326,7 +326,7 @@ con Anthropic (por el tope real) antes de usarlo en un bot de producción.
 ## 12. Accesos: quién ve cada bot (admin)
 
 Pestaña **Acceso**:
-- El **dueño** (quien creó el bot) y los **admin / superadmin** ven siempre el bot.
+- El **dueño** (quien creó el bot) y los **superadmin** ven siempre el bot.
 - Para dar acceso a alguien más, se lo **asigna** al bot. Un usuario asignado ve el bot y,
   según su rol (viewer, operator), puede hacer lo que su rol permite dentro de ese bot.
 - Quitar la asignación le quita el acceso al bot.
@@ -354,7 +354,8 @@ Pestaña **Acceso**:
 
 - **Estadísticas (por bot):** conversaciones, mensajes, tokens usados (desglosados), costo estimado en
   USD y consumo por modelo y por día.
-- **Conversaciones:** listado de las sesiones del bot. Se puede abrir cada una para leer el
+- **Conversaciones:** el menú **Conversaciones** lista las de todos los bots a los que tenés acceso,
+  de a 25 por página y con filtro por bot. Se puede abrir cada una para leer el
   intercambio completo. Es útil para revisar la calidad de las respuestas y detectar preguntas
   frecuentes sin respuesta (que luego pueden pasar a documentos).
 - Las conversaciones quedan guardadas en la base de datos.

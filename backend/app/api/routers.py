@@ -14,7 +14,7 @@ import hashlib
 import aiofiles
 from datetime import datetime, timezone
 from typing import Optional, List
-from fastapi import APIRouter, Depends, Header, HTTPException, UploadFile, File, Form, status, BackgroundTasks, Request
+from fastapi import Query, APIRouter, Depends, Header, HTTPException, UploadFile, File, Form, status, BackgroundTasks, Request
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from fastapi.responses import JSONResponse, HTMLResponse, FileResponse
 from sqlalchemy import select, func, update, delete, text, or_, case
@@ -543,6 +543,7 @@ def _make_slug(name: str) -> str:
 
 
 # Campos que un usuario asignado (no dueño, no admin/superadmin) puede editar de un bot.
+# (Qué bots puede tocar cada uno lo decide _get_owned_chatbot; esto es qué le permite su rol.)
 # El resto (proveedor/modelo de IA, temperatura, is_public, is_active, etc.) queda reservado
 # a admin/superadmin — separa "qué bot puede tocar" (asignación) de "qué le permite su rol".
 ASSIGNEE_EDITABLE_FIELDS = {"description", "system_prompt", "welcome_message", "bot_name", "widget_config", "suggested_questions", "contact_email", "contact_whatsapp"}
@@ -557,12 +558,12 @@ async def _is_assigned(bot_id: str, user_id: str, db: AsyncSession) -> bool:
 
 
 async def _get_owned_chatbot(bot_id: str, payload: dict, db: AsyncSession) -> Chatbot:
-    """Devuelve el chatbot si el usuario es superadmin/admin, su dueño, o tiene una asignación
+    """Devuelve el chatbot si el usuario es superadmin, su dueño, o tiene una asignación
     puntual sobre ese bot; 404 en caso contrario (para no revelar bots de otros usuarios)."""
     bot = await db.get(Chatbot, bot_id)
     if not bot:
         raise HTTPException(404, "Chatbot no encontrado")
-    if payload["role"] in ("superadmin", "admin") or bot.owner_id == payload["sub"]:
+    if payload["role"] == "superadmin" or bot.owner_id == payload["sub"]:
         return bot
     if await _is_assigned(bot_id, payload["sub"], db):
         return bot
@@ -571,8 +572,8 @@ async def _get_owned_chatbot(bot_id: str, payload: dict, db: AsyncSession) -> Ch
 
 def _visible_bot_ids(payload: dict):
     """Subquery con los ids de los bots que el usuario puede ver (dueño o asignado);
-    None si ve todos (superadmin/admin). Misma regla que _get_owned_chatbot."""
-    if payload["role"] in ("superadmin", "admin"):
+    None si ve todos (superadmin). Misma regla que _get_owned_chatbot."""
+    if payload["role"] == "superadmin":
         return None
     assigned_ids = select(ChatbotAssignment.chatbot_id).where(ChatbotAssignment.user_id == payload["sub"])
     return select(Chatbot.id).where(or_(Chatbot.owner_id == payload["sub"], Chatbot.id.in_(assigned_ids)))
@@ -3150,7 +3151,7 @@ analytics_router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 @analytics_router.get("/dashboard")
 async def dashboard_stats(payload: dict = Depends(require_role("viewer")), db: AsyncSession = Depends(get_db)):
-    # Admin/superadmin: totales globales. El resto: solo los bots que puede ver (dueño o asignado).
+    # Superadmin: totales globales. El resto: solo los bots que puede ver (dueño o asignado).
     visible = _visible_bot_ids(payload)
 
     def scoped(query, bot_id_col):
@@ -3230,6 +3231,35 @@ async def bot_usage(bot_id: str, days: int = 30, payload: dict = Depends(require
         "daily": [{"date": r[0].isoformat(), **row(r[1:])} for r in daily],
         "days": days,
     }
+
+
+@analytics_router.get("/conversations")
+async def list_conversations(bot_id: Optional[str] = None,
+                             page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+                             payload: dict = Depends(require_role("viewer")), db: AsyncSession = Depends(get_db)):
+    """Conversaciones de todos los bots visibles para el usuario (o de uno solo), paginadas."""
+    filters = []
+    if bot_id:
+        await _get_owned_chatbot(bot_id, payload, db)
+        filters.append(Conversation.chatbot_id == bot_id)
+    else:
+        visible = _visible_bot_ids(payload)
+        if visible is not None:
+            filters.append(Conversation.chatbot_id.in_(visible))
+    total = await db.scalar(select(func.count(Conversation.id)).where(*filters)) or 0
+    rows = (await db.execute(
+        select(Conversation, Chatbot.name).join(Chatbot, Chatbot.id == Conversation.chatbot_id)
+        .where(*filters)
+        # El id desempata: sin él, dos inicios iguales podrían repetirse o saltearse entre páginas
+        .order_by(Conversation.started_at.desc(), Conversation.id.desc())
+        .offset((page - 1) * page_size).limit(page_size)
+    )).all()
+    return {"total": total, "page": page, "page_size": page_size,
+            "items": [{"id": c.id, "chatbot_id": c.chatbot_id, "chatbot_name": name,
+                       "session_id": c.session_id,
+                       "total_messages": c.total_messages, "total_tokens": c.total_tokens,
+                       "started_at": c.started_at.isoformat(),
+                       "last_activity": c.last_activity.isoformat()} for c, name in rows]}
 
 
 @analytics_router.get("/conversations/{bot_id}")

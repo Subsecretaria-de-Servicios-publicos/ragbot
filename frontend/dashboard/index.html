@@ -999,6 +999,14 @@
 
     <!-- ══ PAGE: CONVERSATIONS ════════════════════════════ -->
     <div class="page" id="page-conversations">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap">
+        <select class="form-select" id="conv-bot-filter" style="width:auto" aria-label="Filtrar por bot" onchange="loadAllConversations(1)">
+          <option value="">Todos mis bots</option>
+        </select>
+        <span class="text-sm" id="conv-page-info" style="margin-left:auto;color:var(--text3)"></span>
+        <button class="btn btn-secondary btn-sm" id="conv-prev" type="button" disabled onclick="loadAllConversations(convPage - 1)">← Anterior</button>
+        <button class="btn btn-secondary btn-sm" id="conv-next" type="button" disabled onclick="loadAllConversations(convPage + 1)">Siguiente →</button>
+      </div>
       <div class="panel">
         <div class="panel-body" style="padding:0">
           <table>
@@ -2968,7 +2976,7 @@ async function loadBotStats(botId) {
     const tbody = document.getElementById('bot-convs-table');
     tbody.innerHTML = convs.slice(0, 20).map(c => `
       <tr>
-        <td class="text-mono text-sm">${c.session_id.slice(0,16)}...</td>
+        <td class="text-mono text-sm">${escapeHtml(c.session_id.slice(0,16))}...</td>
         <td>${c.total_messages}</td>
         <td class="text-mono">${formatNum(c.total_tokens)}</td>
         <td class="text-sm">${new Date(c.started_at).toLocaleString('es')}</td>
@@ -3059,29 +3067,52 @@ async function viewConversation(convId) {
 // ═══════════════════════════════════════════════════════════════
 // CONVERSATIONS (global)
 // ═══════════════════════════════════════════════════════════════
-async function loadAllConversations() {
+const CONV_PAGE_SIZE = 25;
+let convPage = 1;
+let convRequest = 0;  // descarta respuestas viejas si se cambia de filtro o página antes de que lleguen
+
+async function loadConversationBotFilter() {
+  const select = document.getElementById('conv-bot-filter');
+  const selected = select.value;
+  const bots = await api('/api/v1/chatbots/');
+  select.innerHTML = '<option value="">Todos mis bots</option>'
+    + bots.map(b => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('');
+  select.value = bots.some(b => b.id === selected) ? selected : '';
+}
+
+async function loadAllConversations(page) {
   const tbody = document.getElementById('all-convs-table');
+  const info = document.getElementById('conv-page-info');
+  const prev = document.getElementById('conv-prev');
+  const next = document.getElementById('conv-next');
+  const request = ++convRequest;
+  prev.disabled = next.disabled = true;
   try {
-    const bots = await api('/api/v1/chatbots/');
-    let allConvs = [];
-    for (const bot of bots.slice(0, 10)) {
-      try {
-        const convs = await api(`/api/v1/analytics/conversations/${bot.id}?limit=20`);
-        convs.forEach(c => { c._botName = bot.name; c._botId = bot.id; });
-        allConvs = allConvs.concat(convs);
-      } catch {}
-    }
-    allConvs.sort((a,b) => new Date(b.started_at) - new Date(a.started_at));
-    tbody.innerHTML = allConvs.slice(0, 50).map(c => `
+    if (!page) await loadConversationBotFilter();  // al entrar a la pantalla
+    const qs = new URLSearchParams({ page: page || 1, page_size: CONV_PAGE_SIZE });
+    const botId = document.getElementById('conv-bot-filter').value;
+    if (botId) qs.set('bot_id', botId);
+    const data = await api(`/api/v1/analytics/conversations?${qs}`);
+    if (request !== convRequest) return;
+    convPage = data.page;
+    const pages = Math.max(1, Math.ceil(data.total / data.page_size));
+    info.textContent = `Página ${data.page} de ${pages} · ${data.total} conversaciones`;
+    prev.disabled = data.page <= 1;
+    next.disabled = data.page >= pages;
+    tbody.innerHTML = data.items.map(c => `
       <tr>
-        <td class="td-main">${escapeHtml(c._botName)}</td>
-        <td class="text-mono text-sm">${c.session_id.slice(0,20)}...</td>
+        <td class="td-main">${escapeHtml(c.chatbot_name)}</td>
+        <td class="text-mono text-sm">${escapeHtml(c.session_id.slice(0,20))}...</td>
         <td>${c.total_messages}</td>
         <td class="text-mono">${formatNum(c.total_tokens)}</td>
         <td class="text-sm">${new Date(c.started_at).toLocaleString('es')}</td>
         <td><button class="btn btn-secondary btn-sm" onclick="viewConversation('${c.id}')">👁 Ver</button></td>
       </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text3);padding:24px">Sin conversaciones</td></tr>';
-  } catch(e) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--danger)">Error: ${e.message}</td></tr>`; }
+  } catch(e) {
+    if (request !== convRequest) return;
+    info.textContent = '';
+    tbody.innerHTML = `<tr><td colspan="6" style="color:var(--danger)">Error: ${escapeHtml(e.message)}</td></tr>`;
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════
