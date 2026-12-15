@@ -1000,19 +1000,24 @@
     <!-- ══ PAGE: CONVERSATIONS ════════════════════════════ -->
     <div class="page" id="page-conversations">
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap">
-        <select class="form-select" id="conv-bot-filter" style="width:auto" aria-label="Filtrar por bot" onchange="loadAllConversations(1)">
+        <select class="form-select" id="conv-bot-filter" style="width:auto" aria-label="Filtrar por bot" onchange="loadAllConversations(1, true)">
           <option value="">Todos mis bots</option>
         </select>
+        <button class="btn btn-primary btn-sm" id="conv-export" type="button" disabled onclick="exportConversations()"
+                title="Marcá una o más conversaciones para exportarlas">📥 Exportar a Excel</button>
         <span class="text-sm" id="conv-page-info" style="margin-left:auto;color:var(--text3)"></span>
         <button class="btn btn-secondary btn-sm" id="conv-prev" type="button" disabled onclick="loadAllConversations(convPage - 1)">← Anterior</button>
         <button class="btn btn-secondary btn-sm" id="conv-next" type="button" disabled onclick="loadAllConversations(convPage + 1)">Siguiente →</button>
       </div>
+      <div class="text-sm" id="conv-selection-bar" role="status" style="display:none;margin-bottom:10px;padding:8px 12px;border-radius:8px;background:var(--bg3)"></div>
       <div class="panel">
         <div class="panel-body" style="padding:0">
           <table>
-            <thead><tr><th>Bot</th><th>Session</th><th>Mensajes</th><th>Tokens</th><th>Inicio</th><th>Ver</th></tr></thead>
+            <thead><tr>
+              <th style="width:36px"><input type="checkbox" id="conv-select-page" aria-label="Seleccionar las conversaciones de esta página" onchange="toggleConvPage(this.checked)"></th>
+              <th>Bot</th><th>Session</th><th>Mensajes</th><th>Tokens</th><th>Inicio</th><th>Ver</th></tr></thead>
             <tbody id="all-convs-table">
-              <tr><td colspan="6" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
+              <tr><td colspan="7" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
             </tbody>
           </table>
         </div>
@@ -3070,6 +3075,95 @@ async function viewConversation(convId) {
 const CONV_PAGE_SIZE = 25;
 let convPage = 1;
 let convRequest = 0;  // descarta respuestas viejas si se cambia de filtro o página antes de que lleguen
+let convTotal = 0;
+let convPageIds = [];
+// Selección: ids marcados, o "todas las del filtro" menos las que se desmarcaron a mano.
+// Se conserva al cambiar de página y se borra al cambiar el filtro de bot.
+let convSelected = new Set();
+let convAll = false;
+let convExcluded = new Set();
+
+function convSelectedCount() { return convAll ? convTotal - convExcluded.size : convSelected.size; }
+function convIsSelected(id) { return convAll ? !convExcluded.has(id) : convSelected.has(id); }
+function convClearSelection() { convSelected = new Set(); convAll = false; convExcluded = new Set(); }
+
+function toggleConv(id, checked) {
+  if (convAll) { checked ? convExcluded.delete(id) : convExcluded.add(id); }
+  else { checked ? convSelected.add(id) : convSelected.delete(id); }
+  renderConvSelection();
+}
+
+function toggleConvPage(checked) {
+  convPageIds.forEach(id => toggleConv(id, checked));
+  document.querySelectorAll('#all-convs-table input[type=checkbox]').forEach(cb => { cb.checked = checked; });
+}
+
+function selectAllConvFiltered() {
+  convAll = true; convExcluded = new Set(); convSelected = new Set();
+  document.querySelectorAll('#all-convs-table input[type=checkbox]').forEach(cb => { cb.checked = true; });
+  renderConvSelection();
+}
+
+function clearConvSelection() {
+  convClearSelection();
+  document.querySelectorAll('#all-convs-table input[type=checkbox]').forEach(cb => { cb.checked = false; });
+  renderConvSelection();
+}
+
+function renderConvSelection() {
+  const n = convSelectedCount();
+  const pageChecked = convPageIds.filter(convIsSelected).length;
+  const head = document.getElementById('conv-select-page');
+  head.checked = convPageIds.length > 0 && pageChecked === convPageIds.length;
+  head.indeterminate = pageChecked > 0 && pageChecked < convPageIds.length;
+  const btn = document.getElementById('conv-export');
+  btn.disabled = n === 0;
+  btn.textContent = n ? `📥 Exportar a Excel (${n})` : '📥 Exportar a Excel';
+  const bar = document.getElementById('conv-selection-bar');
+  const clear = ' <a href="#" style="color:var(--accent)" onclick="clearConvSelection();return false">Quitar selección</a>';
+  if (!n) { bar.style.display = 'none'; return; }
+  bar.style.display = '';
+  const filtro = document.getElementById('conv-bot-filter').selectedOptions[0]?.textContent || 'todos mis bots';
+  if (convAll) {
+    bar.innerHTML = `Están seleccionadas las <strong>${n}</strong> conversaciones de «${escapeHtml(filtro)}».${clear}`;
+  } else if (pageChecked === convPageIds.length && convTotal > convPageIds.length) {
+    bar.innerHTML = `${n} seleccionada${n > 1 ? 's' : ''}. <a href="#" style="color:var(--accent)" onclick="selectAllConvFiltered();return false">Seleccionar las ${convTotal} de «${escapeHtml(filtro)}»</a> · ${clear}`;
+  } else {
+    bar.innerHTML = `${n} seleccionada${n > 1 ? 's' : ''}.${clear}`;
+  }
+}
+
+async function exportConversations() {
+  const btn = document.getElementById('conv-export');
+  const label = btn.textContent;
+  const body = convAll
+    ? { all: true, bot_id: document.getElementById('conv-bot-filter').value || null, exclude_ids: [...convExcluded] }
+    : { ids: [...convSelected] };
+  btn.disabled = true; btn.textContent = 'Generando archivo…';
+  try {
+    const res = await fetch(`${API_URL}/api/v1/analytics/conversations/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'No se pudo generar el archivo' }));
+      throw new Error(errorMessage(err.detail));
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `conversaciones_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast('Archivo descargado', 'success');
+  } catch (e) {
+    toast(e.message, 'error');
+  } finally {
+    btn.textContent = label;
+    renderConvSelection();
+  }
+}
 
 async function loadConversationBotFilter() {
   const select = document.getElementById('conv-bot-filter');
@@ -3080,7 +3174,9 @@ async function loadConversationBotFilter() {
   select.value = bots.some(b => b.id === selected) ? selected : '';
 }
 
-async function loadAllConversations(page) {
+// page: número de página; sin valor = se entró a la pantalla (recarga la lista de bots).
+// El cambio de filtro llama con page=1 y limpia la selección (ver onchange del select).
+async function loadAllConversations(page, filterChanged) {
   const tbody = document.getElementById('all-convs-table');
   const info = document.getElementById('conv-page-info');
   const prev = document.getElementById('conv-prev');
@@ -3089,29 +3185,35 @@ async function loadAllConversations(page) {
   prev.disabled = next.disabled = true;
   try {
     if (!page) await loadConversationBotFilter();  // al entrar a la pantalla
+    if (filterChanged) convClearSelection();
     const qs = new URLSearchParams({ page: page || 1, page_size: CONV_PAGE_SIZE });
     const botId = document.getElementById('conv-bot-filter').value;
     if (botId) qs.set('bot_id', botId);
     const data = await api(`/api/v1/analytics/conversations?${qs}`);
     if (request !== convRequest) return;
     convPage = data.page;
+    convTotal = data.total;
+    convPageIds = data.items.map(c => c.id);
     const pages = Math.max(1, Math.ceil(data.total / data.page_size));
     info.textContent = `Página ${data.page} de ${pages} · ${data.total} conversaciones`;
     prev.disabled = data.page <= 1;
     next.disabled = data.page >= pages;
     tbody.innerHTML = data.items.map(c => `
       <tr>
+        <td><input type="checkbox" aria-label="Seleccionar conversación" ${convIsSelected(c.id) ? 'checked' : ''}
+            onchange="toggleConv('${escapeHtml(c.id)}', this.checked)"></td>
         <td class="td-main">${escapeHtml(c.chatbot_name)}</td>
         <td class="text-mono text-sm">${escapeHtml(c.session_id.slice(0,20))}...</td>
         <td>${c.total_messages}</td>
         <td class="text-mono">${formatNum(c.total_tokens)}</td>
         <td class="text-sm">${new Date(c.started_at).toLocaleString('es')}</td>
-        <td><button class="btn btn-secondary btn-sm" onclick="viewConversation('${c.id}')">👁 Ver</button></td>
-      </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text3);padding:24px">Sin conversaciones</td></tr>';
+        <td><button class="btn btn-secondary btn-sm" onclick="viewConversation('${escapeHtml(c.id)}')">👁 Ver</button></td>
+      </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--text3);padding:24px">Sin conversaciones</td></tr>';
+    renderConvSelection();
   } catch(e) {
     if (request !== convRequest) return;
     info.textContent = '';
-    tbody.innerHTML = `<tr><td colspan="6" style="color:var(--danger)">Error: ${escapeHtml(e.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" style="color:var(--danger)">Error: ${escapeHtml(e.message)}</td></tr>`;
   }
 }
 

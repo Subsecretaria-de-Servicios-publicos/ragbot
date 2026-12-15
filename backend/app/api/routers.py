@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Optional, List
 from fastapi import Query, APIRouter, Depends, Header, HTTPException, UploadFile, File, Form, status, BackgroundTasks, Request
 from starlette.datastructures import UploadFile as StarletteUploadFile
-from fastapi.responses import JSONResponse, HTMLResponse, FileResponse
+from fastapi.responses import JSONResponse, HTMLResponse, FileResponse, Response
 from sqlalchemy import select, func, update, delete, text, or_, case
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -3260,6 +3260,74 @@ async def list_conversations(bot_id: Optional[str] = None,
                        "total_messages": c.total_messages, "total_tokens": c.total_tokens,
                        "started_at": c.started_at.isoformat(),
                        "last_activity": c.last_activity.isoformat()} for c, name in rows]}
+
+
+MAX_EXPORT_CONVERSATIONS = 5000
+
+
+class ConversationExport(BaseModel):
+    ids: Optional[List[str]] = None      # exportar solo estas
+    all: bool = False                    # o todas las del filtro (bot_id) ...
+    bot_id: Optional[str] = None
+    exclude_ids: Optional[List[str]] = None  # ... menos estas
+
+
+@analytics_router.post("/conversations/export")
+async def export_conversations(data: ConversationExport, payload: dict = Depends(require_role("viewer")),
+                               db: AsyncSession = Depends(get_db)):
+    """Excel con las conversaciones elegidas y todos sus mensajes. Solo incluye bots visibles
+    para el usuario: un id de un bot ajeno simplemente no aparece en el archivo."""
+    from app.services.conversation_export import build_xlsx
+    if not data.all and not data.ids:
+        raise HTTPException(400, "No hay conversaciones seleccionadas")
+    filters = []
+    if data.bot_id:
+        await _get_owned_chatbot(data.bot_id, payload, db)
+        filters.append(Conversation.chatbot_id == data.bot_id)
+    else:
+        visible = _visible_bot_ids(payload)
+        if visible is not None:
+            filters.append(Conversation.chatbot_id.in_(visible))
+    if data.all:
+        if data.exclude_ids:
+            filters.append(Conversation.id.notin_(data.exclude_ids))
+    else:
+        if len(data.ids) > MAX_EXPORT_CONVERSATIONS:
+            raise HTTPException(413, f"Se pueden exportar hasta {MAX_EXPORT_CONVERSATIONS} conversaciones por vez")
+        filters.append(Conversation.id.in_(data.ids))
+    total = await db.scalar(select(func.count(Conversation.id)).where(*filters)) or 0
+    if total == 0:
+        raise HTTPException(404, "No hay conversaciones para exportar")
+    if total > MAX_EXPORT_CONVERSATIONS:
+        raise HTTPException(413, f"Son {total} conversaciones; el máximo por archivo es {MAX_EXPORT_CONVERSATIONS}. "
+                                 "Filtrá por bot o seleccioná menos.")
+    rows = (await db.execute(
+        select(Conversation, Chatbot.name).join(Chatbot, Chatbot.id == Conversation.chatbot_id)
+        .where(*filters).order_by(Conversation.started_at.desc(), Conversation.id.desc())
+    )).all()
+    convs = [{"bot": name, "id": c.id, "session_id": c.session_id, "started_at": c.started_at,
+              "last_activity": c.last_activity, "total_messages": c.total_messages,
+              "total_tokens": c.total_tokens} for c, name in rows]
+    bot_of = {c["id"]: c["bot"] for c in convs}
+    order = {c["id"]: i for i, c in enumerate(convs)}
+    ids = list(bot_of)
+    msgs = []
+    for i in range(0, len(ids), 500):
+        part = (await db.execute(
+            select(Message).where(Message.conversation_id.in_(ids[i:i + 500]))
+            .order_by(Message.conversation_id, Message.created_at))).scalars().all()
+        msgs.extend({"bot": bot_of[m.conversation_id], "conversation_id": m.conversation_id,
+                     "created_at": m.created_at, "role": m.role.value, "content": m.content,
+                     "model_used": m.model_used, "total_tokens": m.total_tokens,
+                     "cost_usd": m.cost_usd, "latency_ms": m.latency_ms} for m in part)
+    # Mismo orden que la hoja de conversaciones (más recientes primero); dentro de cada una, cronológico
+    msgs.sort(key=lambda m: order[m["conversation_id"]])
+    content = await asyncio.to_thread(build_xlsx, convs, msgs)
+    logger.info("conversations_exported", user=payload["sub"], conversations=len(convs), messages=len(msgs))
+    filename = f"conversaciones_{datetime.now(timezone.utc):%Y%m%d_%H%M}.xlsx"
+    return Response(content=content,
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @analytics_router.get("/conversations/{bot_id}")

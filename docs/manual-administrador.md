@@ -358,6 +358,13 @@ Pestaña **Acceso**:
   de a 25 por página y con filtro por bot. Se puede abrir cada una para leer el
   intercambio completo. Es útil para revisar la calidad de las respuestas y detectar preguntas
   frecuentes sin respuesta (que luego pueden pasar a documentos).
+- **Exportar a Excel:** en **Conversaciones**, marcá las casillas de las que quieras (la casilla de
+  la cabecera marca toda la página; el aviso de arriba permite seleccionar **todas las del filtro**,
+  aunque ocupen varias páginas) y tocá **Exportar a Excel**. El archivo tiene dos hojas:
+  *Conversaciones* (una fila por conversación) y *Mensajes* (cada mensaje, con fecha en hora de
+  Argentina, quién lo escribió, modelo, tokens y costo). Máximo 5000 conversaciones por archivo.
+  Tené en cuenta que los mensajes pueden contener datos personales que escribió el usuario: tratá
+  el archivo con cuidado y no lo compartas por canales abiertos.
 - Las conversaciones quedan guardadas en la base de datos.
 
 ---
