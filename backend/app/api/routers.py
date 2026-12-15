@@ -38,7 +38,7 @@ from app.core.security import (
     get_current_user_payload, require_role,
 )
 from app.core.config import settings
-from app.core.net import get_client_ip
+from app.core.net import get_client_ip, valid_ip
 from app.core.crypto import encrypt_secret, decrypt_secret, scrub_secrets
 from app.services.bot_keys import BotUnavailable, MSG_UNAVAILABLE, month_usage, current_month, record_usage
 from app.services.chat_service import ChatService
@@ -3277,7 +3277,7 @@ async def export_conversations(data: ConversationExport, payload: dict = Depends
                                db: AsyncSession = Depends(get_db)):
     """Excel con las conversaciones elegidas y todos sus mensajes. Solo incluye bots visibles
     para el usuario: un id de un bot ajeno simplemente no aparece en el archivo."""
-    from app.services.conversation_export import build_xlsx
+    from app.services.conversation_export import build_xlsx, transcript
     if not data.all and not data.ids:
         raise HTTPException(400, "No hay conversaciones seleccionadas")
     filters = []
@@ -3305,10 +3305,12 @@ async def export_conversations(data: ConversationExport, payload: dict = Depends
         select(Conversation, Chatbot.name).join(Chatbot, Chatbot.id == Conversation.chatbot_id)
         .where(*filters).order_by(Conversation.started_at.desc(), Conversation.id.desc())
     )).all()
-    convs = [{"bot": name, "id": c.id, "session_id": c.session_id, "started_at": c.started_at,
-              "last_activity": c.last_activity, "total_messages": c.total_messages,
-              "total_tokens": c.total_tokens} for c, name in rows]
+    convs = [{"bot": name, "id": c.id, "session_id": c.session_id, "ip": valid_ip(c.ip_address) or "No registrada",
+              "started_at": c.started_at, "last_activity": c.last_activity,
+              "total_messages": c.total_messages, "total_tokens": c.total_tokens, "chat": ""}
+             for c, name in rows]
     bot_of = {c["id"]: c["bot"] for c in convs}
+    conv_by_id = {c["id"]: c for c in convs}
     order = {c["id"]: i for i, c in enumerate(convs)}
     ids = list(bot_of)
     msgs = []
@@ -3318,10 +3320,16 @@ async def export_conversations(data: ConversationExport, payload: dict = Depends
             .order_by(Message.conversation_id, Message.created_at))).scalars().all()
         msgs.extend({"bot": bot_of[m.conversation_id], "conversation_id": m.conversation_id,
                      "created_at": m.created_at, "role": m.role.value, "content": m.content,
+                     "ip": conv_by_id[m.conversation_id]["ip"],
                      "model_used": m.model_used, "total_tokens": m.total_tokens,
                      "cost_usd": m.cost_usd, "latency_ms": m.latency_ms} for m in part)
     # Mismo orden que la hoja de conversaciones (más recientes primero); dentro de cada una, cronológico
     msgs.sort(key=lambda m: order[m["conversation_id"]])
+    by_conv = {}
+    for m in msgs:
+        by_conv.setdefault(m["conversation_id"], []).append(m)
+    for c in convs:
+        c["chat"] = transcript(by_conv.get(c["id"], []))
     content = await asyncio.to_thread(build_xlsx, convs, msgs)
     logger.info("conversations_exported", user=payload["sub"], conversations=len(convs), messages=len(msgs))
     filename = f"conversaciones_{datetime.now(timezone.utc):%Y%m%d_%H%M}.xlsx"

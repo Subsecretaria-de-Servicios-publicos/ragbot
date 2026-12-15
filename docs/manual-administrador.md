@@ -361,8 +361,10 @@ Pestaña **Acceso**:
 - **Exportar a Excel:** en **Conversaciones**, marcá las casillas de las que quieras (la casilla de
   la cabecera marca toda la página; el aviso de arriba permite seleccionar **todas las del filtro**,
   aunque ocupen varias páginas) y tocá **Exportar a Excel**. El archivo tiene dos hojas:
-  *Conversaciones* (una fila por conversación) y *Mensajes* (cada mensaje, con fecha en hora de
-  Argentina, quién lo escribió, modelo, tokens y costo). Máximo 5000 conversaciones por archivo.
+  *Conversaciones* (una fila por conversación, con la IP del visitante y el **chat completo** en la
+  última columna, tipo "Usuario: … / Bot: …") y *Mensajes* (cada mensaje en su propia fila, con fecha
+  en hora de Argentina, quién lo escribió, IP, modelo, tokens y costo). La IP es la de la primera
+  consulta de esa conversación; si dice "No registrada", el servidor no recibió la dirección real. Máximo 5000 conversaciones por archivo.
   Tené en cuenta que los mensajes pueden contener datos personales que escribió el usuario: tratá
   el archivo con cuidado y no lo compartas por canales abiertos.
 - Las conversaciones quedan guardadas en la base de datos.
