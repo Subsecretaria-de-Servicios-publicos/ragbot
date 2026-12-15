@@ -11,7 +11,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/db")
 os.environ.setdefault("DATABASE_URL_SYNC", "postgresql://u:p@localhost/db")
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.services.chat_service import uploaded_doc_note  # noqa: E402
+from app.services.chat_service import uploaded_doc_note, user_message_for_llm  # noqa: E402
 
 
 class UploadedDocNoteTest(unittest.TestCase):
@@ -32,6 +32,21 @@ class UploadedDocNoteTest(unittest.TestCase):
     def test_sin_nombre_no_rompe(self):
         self.assertIn("documento.pdf", uploaded_doc_note(""))
         self.assertIn("documento.pdf", uploaded_doc_note(None))
+
+
+class UserMessageForLlmTest(unittest.TestCase):
+    def test_sin_adjunto_el_mensaje_no_cambia(self):
+        self.assertEqual(user_message_for_llm("hola", None, False), "hola")
+        self.assertEqual(user_message_for_llm("hola", "x.pdf", False), "hola")
+
+    def test_con_adjunto_se_aclara_en_el_propio_mensaje(self):
+        msg = user_message_for_llm("corregí el texto", "registro.pdf", True)
+        self.assertTrue(msg.startswith("corregí el texto"))  # el pedido original va primero e intacto
+        self.assertIn("«registro.pdf»", msg)
+        self.assertIn("No le pidas que pegue el texto", msg)
+
+    def test_sin_nombre_no_rompe(self):
+        self.assertIn("documento.pdf", user_message_for_llm("x", None, True))
 
 
 if __name__ == "__main__":
