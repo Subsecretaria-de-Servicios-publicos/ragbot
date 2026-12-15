@@ -27,7 +27,7 @@ from app.db.session import get_db
 from app.services.alert_service import notify_bot_failure, notify_bot_event, send_human_contact_email
 from app.models.models import (
     User, Chatbot, Document, DocumentChunk, Conversation, Message,
-    UserRole, DocumentStatus, APIKey, AIProviderConfig, ChatbotAssignment,
+    UserRole, DocumentStatus, APIKey, AIProviderConfig, ChatbotAssignment, ChatUser,
     HumanContactRequest, ContactRequestStatus, BotFile, MessageRole,
     BotForm, BotFormField, BotFormSubmission, BotFormSubmissionFile, FormFieldType,
     KnowledgeTable, KnowledgeField, KnowledgeRow, KnowledgeFieldType,
@@ -39,6 +39,7 @@ from app.core.security import (
 )
 from app.core.config import settings
 from app.core.net import get_client_ip, valid_ip
+from app.services import chat_login
 from app.core.crypto import encrypt_secret, decrypt_secret, scrub_secrets
 from app.services.bot_keys import BotUnavailable, MSG_UNAVAILABLE, month_usage, current_month, record_usage
 from app.services.chat_service import ChatService
@@ -223,6 +224,7 @@ class ChatbotUpdate(BaseModel):
     similarity_threshold: Optional[float] = None
     is_active: Optional[bool] = None
     is_public: Optional[bool] = None
+    require_login: Optional[bool] = None  # chat privado: solo admin
     monthly_token_limit: Optional[int] = None  # solo admin; 0 = sin límite
     suggested_questions: Optional[list[str]] = None  # hasta 4, [] o null = sin ejemplos
     contact_email: Optional[str] = None
@@ -610,7 +612,7 @@ async def get_chatbot(bot_id: str, payload: dict = Depends(get_current_user_payl
     return {
         "id": bot.id, "name": bot.name, "slug": bot.slug,
         "description": bot.description, "is_active": bot.is_active,
-        "is_public": bot.is_public, "owner_id": bot.owner_id,
+        "is_public": bot.is_public, "require_login": bool(bot.require_login), "owner_id": bot.owner_id,
         "ai_provider": bot.ai_provider.value, "ai_model": bot.ai_model,
         "temperature": bot.temperature, "max_tokens": bot.max_tokens,
         "system_prompt": bot.system_prompt, "welcome_message": bot.welcome_message,
@@ -653,6 +655,9 @@ async def update_chatbot(bot_id: str, data: ChatbotUpdate, payload: dict = Depen
         disallowed = set(updates) - ASSIGNEE_EDITABLE_FIELDS
         if disallowed:
             raise HTTPException(403, f"No tenés permiso para editar: {', '.join(sorted(disallowed))}")
+    if "require_login" in updates and payload["role"] not in ("superadmin", "admin"):
+        # Decide quién puede hablar con el bot: igual que el límite de gasto, no lo toca un operator (ni siendo dueño)
+        raise HTTPException(403, "Solo un administrador puede activar o desactivar el login del chat")
     if "monthly_token_limit" in updates:
         # Control de gasto: solo admin/superadmin (aunque el operator sea dueño del bot)
         if payload["role"] not in ("superadmin", "admin"):
@@ -1005,6 +1010,7 @@ async def get_widget_script(bot_id: str, request: Request, key: Optional[str] = 
         "primaryColor": widget_config.get("primary_color", "#6c63ff"),
         "secondaryColor": widget_config.get("secondary_color", "#a78bfa"),
         "position": widget_config.get("position", "bottom-right"),
+        "requireLogin": bool(bot.require_login),  # chat privado: el widget pide usuario y contraseña antes de conversar
         "apiKey": key,  # si el bot tiene API keys activas, esta se manda como X-API-Key en cada mensaje
     }).replace("</", "<\\/")
     api_url_json = json.dumps(_public_api_url(request, widget_config.get("api_url"))).replace("</", "<\\/")
@@ -2203,6 +2209,46 @@ CHAT_PAGE_TEMPLATE = """<!DOCTYPE html>
   .cf-submit:disabled {{ opacity: 0.6; cursor: wait; }}
   .cf-wa {{ display: block; text-align: center; margin-top: 12px; font-size: 13px; color: var(--color); text-decoration: none; }}
   .cf-wa:hover {{ text-decoration: underline; }}
+  /* Chat privado: pantalla de ingreso que tapa el chat hasta que el usuario inicia sesión */
+  #login-overlay {{ position: fixed; inset: 0; z-index: 100; background: #f8f8fc; display: none;
+                    align-items: center; justify-content: center; padding: 20px; overflow-y: auto; }}
+  #login-overlay.open {{ display: flex; }}
+  .login-card {{ width: 100%; max-width: 340px; background: #fff; border-radius: 16px; padding: 26px 22px;
+                 box-shadow: 0 4px 24px rgba(0,0,0,0.08); text-align: center; }}
+  .login-card .avatar {{ margin: 0 auto 10px; }}
+  .login-card h2 {{ font-size: 17px; color: #222; margin-bottom: 4px; }}
+  .login-card p {{ font-size: 13px; color: #666; margin-bottom: 18px; }}
+  .login-card label {{ display: block; text-align: left; font-size: 12px; font-weight: 600; color: #555; margin: 10px 0 4px; }}
+  .login-card input {{ width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 10px;
+                       font-size: 14px; font-family: inherit; outline: none; }}
+  .login-card input:focus {{ border-color: var(--color); }}
+  .login-error {{ color: #c0392b; font-size: 13px; min-height: 18px; margin-top: 10px; text-align: left; }}
+  .login-submit {{ width: 100%; margin-top: 6px; padding: 11px; border: none; border-radius: 10px; cursor: pointer;
+                   background: var(--color); color: #fff; font-size: 14px; font-weight: 600; font-family: inherit; }}
+  .login-submit:disabled {{ opacity: 0.6; cursor: wait; }}
+  #logout-btn {{ background: rgba(255,255,255,0.18); border: none; cursor: pointer; color: #fff; border-radius: 14px;
+                 padding: 5px 12px; font-size: 12px; font-family: inherit; display: none; }}
+  #logout-btn:hover {{ background: rgba(255,255,255,0.3); }}
+  .login-note {{ font-size: 11px; color: #888; margin-top: 14px; line-height: 1.4; }}
+  #history-btn {{ background: rgba(255,255,255,0.18); border: none; cursor: pointer; color: #fff; border-radius: 14px;
+                  padding: 5px 10px; font-size: 13px; font-family: inherit; display: none; }}
+  #history-btn:hover {{ background: rgba(255,255,255,0.3); }}
+  /* Historial del usuario (chat privado): lista de sus conversaciones, debajo de la cabecera */
+  #history-panel {{ position: fixed; left: 0; right: 0; bottom: 0; top: 64px; z-index: 90; background: #f8f8fc;
+                    display: none; flex-direction: column; }}
+  #history-panel.open {{ display: flex; }}
+  .history-top {{ display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #fff; border-bottom: 1px solid #eee; }}
+  .history-top strong {{ flex: 1; font-size: 14px; color: #222; }}
+  .history-top button {{ border: none; cursor: pointer; font-family: inherit; font-size: 12px; border-radius: 14px; padding: 6px 12px; }}
+  #history-new {{ background: var(--color); color: #fff; font-weight: 600; }}
+  #history-close {{ background: #eee; color: #444; }}
+  #history-list {{ flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }}
+  .history-item {{ text-align: left; background: #fff; border: 1px solid #e5e5ef; border-radius: 12px; padding: 10px 12px;
+                   cursor: pointer; font-family: inherit; }}
+  .history-item:hover {{ border-color: var(--color); }}
+  .history-item .t {{ display: block; font-size: 13px; color: #222; overflow-wrap: anywhere; }}
+  .history-item .d {{ display: block; font-size: 11px; color: #888; margin-top: 3px; }}
+  .history-empty {{ text-align: center; color: #888; font-size: 13px; padding: 24px 0; }}
 </style>
 </head>
 <body>
@@ -2214,6 +2260,8 @@ CHAT_PAGE_TEMPLATE = """<!DOCTYPE html>
     <h1>{bot_name}</h1>
     <p>● En línea</p>
   </div>
+  <button type="button" id="history-btn" title="Mis conversaciones" aria-label="Mis conversaciones">🕘</button>
+  <button type="button" id="logout-btn">Salir</button>
   {help_button_html}
 </div>
 {help_menu_html}
@@ -2231,6 +2279,28 @@ CHAT_PAGE_TEMPLATE = """<!DOCTYPE html>
   </button>
 </div>
 {footer_logo_html}
+<div id="login-overlay" role="dialog" aria-modal="true" aria-labelledby="login-title">
+  <form class="login-card" id="login-form" autocomplete="on">
+    <div class="avatar">{avatar}</div>
+    <h2 id="login-title">{bot_name}</h2>
+    <p>Este asistente es privado. Ingresá con tu usuario y contraseña.</p>
+    <label for="login-user">Usuario</label>
+    <input type="text" id="login-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" required>
+    <label for="login-pass">Contraseña</label>
+    <input type="password" id="login-pass" name="password" autocomplete="current-password" maxlength="128" required>
+    <div class="login-error" id="login-error" role="alert"></div>
+    <button type="submit" class="login-submit" id="login-submit">Ingresar</button>
+    <div class="login-note">Tus conversaciones quedan registradas y pueden ser revisadas por los administradores del servicio.</div>
+  </form>
+</div>
+<div id="history-panel" role="dialog" aria-label="Mis conversaciones">
+  <div class="history-top">
+    <strong>Mis conversaciones</strong>
+    <button type="button" id="history-new">＋ Nueva</button>
+    <button type="button" id="history-close">Cerrar</button>
+  </div>
+  <div id="history-list"></div>
+</div>
 <script>
 const API = {api_url_js};
 const BOT_ID = {bot_id_js};
@@ -2239,8 +2309,118 @@ const CONTACT_EMAIL = {contact_email_js};
 const CONTACT_WHATSAPP = {contact_whatsapp_js};
 const BOT_NAME_JS = {bot_name_js};
 const CHAT_UPLOAD_MAX_MB = {chat_upload_max_mb_js};
-const SESSION = "pg_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+const newSessionId = () => "pg_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+let SESSION = newSessionId();
 let busy = false;
+
+// ── Chat privado (bots con login): token de sesión por bot, solo en esta pestaña ──────────────
+const REQUIRE_LOGIN = {require_login_js};
+const TOKEN_KEY = "matriabot_chat_token_" + BOT_ID;
+let authToken = null;
+try {{ authToken = sessionStorage.getItem(TOKEN_KEY); }} catch (e) {{}}
+function saveToken(t) {{
+  // Al salir (o vencerse la sesión) se borra lo que quedó en pantalla: en una computadora compartida
+  // la persona siguiente no tiene que ver el chat de la anterior.
+  if (!t && authToken) {{ closeHistory(); resetChat(); }}
+  authToken = t;
+  try {{ t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY); }} catch (e) {{}}
+  const on = REQUIRE_LOGIN && t;
+  document.getElementById("logout-btn").style.display = on ? "inline-block" : "none";
+  document.getElementById("history-btn").style.display = on ? "inline-block" : "none";
+}}
+function resetChat() {{
+  document.getElementById("msgs").innerHTML = "";
+  SESSION = newSessionId();
+  addMsg("bot", {welcome_message_js});
+  renderSuggestions();
+}}
+function closeHistory() {{ document.getElementById("history-panel").classList.remove("open"); }}
+async function openHistory() {{
+  const panel = document.getElementById("history-panel"), list = document.getElementById("history-list");
+  panel.style.top = document.querySelector(".header").offsetHeight + "px";
+  list.innerHTML = '<div class="history-empty">Cargando…</div>';
+  panel.classList.add("open");
+  try {{
+    const res = await chatFetch(`${{API}}/api/v1/chat/${{BOT_ID}}/conversations`, {{ headers: API_KEY ? {{ "X-API-Key": API_KEY }} : {{}} }});
+    if (!res.ok) throw new Error();
+    const convs = await res.json();
+    list.innerHTML = convs.length ? convs.map(c =>
+      `<button type="button" class="history-item" data-id="${{esc(c.id)}}"><span class="t">${{esc(c.title)}}</span>` +
+      `<span class="d">${{esc(new Date(c.last_activity).toLocaleString("es"))}} · ${{c.total_messages}} mensajes</span></button>`
+    ).join("") : '<div class="history-empty">Todavía no tenés conversaciones guardadas.</div>';
+  }} catch (e) {{
+    if (authToken) list.innerHTML = '<div class="history-empty">No se pudo cargar el historial. Probá de nuevo.</div>';
+  }}
+}}
+async function loadConversation(id) {{
+  try {{
+    const res = await chatFetch(`${{API}}/api/v1/chat/${{BOT_ID}}/conversations/${{encodeURIComponent(id)}}`, {{ headers: API_KEY ? {{ "X-API-Key": API_KEY }} : {{}} }});
+    if (!res.ok) throw new Error();
+    const conv = await res.json();
+    document.getElementById("msgs").innerHTML = "";
+    SESSION = conv.session_id;  // seguir escribiendo continúa ESTA conversación
+    conv.messages.forEach(m => addMsg(m.role === "assistant" ? "bot" : "user", m.content, [], false, m.created_at));
+    closeHistory();
+    document.getElementById("inp").focus();
+  }} catch (e) {{
+    document.getElementById("history-list").insertAdjacentHTML("afterbegin", '<div class="history-empty">No se pudo abrir la conversación.</div>');
+  }}
+}}
+document.getElementById("history-btn").addEventListener("click", openHistory);
+document.getElementById("history-close").addEventListener("click", closeHistory);
+document.getElementById("history-new").addEventListener("click", () => {{ resetChat(); closeHistory(); }});
+document.getElementById("history-list").addEventListener("click", ev => {{
+  const item = ev.target.closest(".history-item");
+  if (item) loadConversation(item.dataset.id);
+}});
+function showLogin(msg) {{
+  document.getElementById("login-error").textContent = msg || "";
+  document.getElementById("login-overlay").classList.add("open");
+  document.getElementById("login-user").focus();
+}}
+function hideLogin() {{ document.getElementById("login-overlay").classList.remove("open"); }}
+// Todos los pedidos al chat pasan por acá: agrega el token y, si el servidor dice que la sesión
+// venció o no existe (401), vuelve a pedir el ingreso.
+async function chatFetch(url, opts = {{}}) {{
+  const headers = {{ ...(opts.headers || {{}}) }};
+  if (authToken) headers["Authorization"] = "Bearer " + authToken;
+  const res = await fetch(url, {{ ...opts, headers }});
+  if (res.status === 401 && REQUIRE_LOGIN) {{
+    saveToken(null);
+    showLogin("Tu sesión venció. Ingresá de nuevo.");
+  }}
+  return res;
+}}
+document.getElementById("login-form").addEventListener("submit", async ev => {{
+  ev.preventDefault();
+  const btn = document.getElementById("login-submit"), err = document.getElementById("login-error");
+  btn.disabled = true; err.textContent = "";
+  try {{
+    const headers = {{ "Content-Type": "application/json" }};
+    if (API_KEY) headers["X-API-Key"] = API_KEY;
+    const res = await fetch(`${{API}}/api/v1/chat/${{BOT_ID}}/login`, {{
+      method: "POST", headers,
+      body: JSON.stringify({{ username: document.getElementById("login-user").value,
+                              password: document.getElementById("login-pass").value }})
+    }});
+    const data = await res.json().catch(() => ({{}}));
+    if (!res.ok) {{ err.textContent = data.detail || "No se pudo ingresar. Probá de nuevo."; return; }}
+    document.getElementById("login-pass").value = "";
+    saveToken(data.token);
+    hideLogin();
+    document.getElementById("inp").focus();
+  }} catch (e) {{
+    err.textContent = "No se pudo conectar. Probá de nuevo en unos minutos.";
+  }} finally {{ btn.disabled = false; }}
+}});
+document.getElementById("logout-btn").addEventListener("click", () => {{
+  saveToken(null);
+  showLogin("");
+}});
+if (REQUIRE_LOGIN) {{
+  saveToken(authToken);  // muestra "Salir" si ya había sesión en esta pestaña
+  if (!authToken) showLogin("");
+}}
 
 function esc(s) {{
   return String(s ?? "").replace(/[&<>"']/g, c => (
@@ -2296,9 +2476,9 @@ function contactChipsHtml() {{
   return `<div class="contact-prompt">¿No era lo que buscabas?<div class="contact-chips">${{items.join("")}}</div></div>`;
 }}
 
-function addMsg(role, content, sources, suggestContact) {{
+function addMsg(role, content, sources, suggestContact, at) {{
   const m = document.getElementById("msgs");
-  const time = new Date().toLocaleTimeString("es", {{hour:"2-digit",minute:"2-digit"}});
+  const time = (at ? new Date(at) : new Date()).toLocaleTimeString("es", {{hour:"2-digit",minute:"2-digit"}});
   const srcs = (sources||[]).map(s=>`<span class="src">📎 ${{esc(s)}}</span>`).join("");
   const contact = suggestContact ? contactChipsHtml() : "";
   const d = document.createElement("div");
@@ -2353,7 +2533,7 @@ async function send() {{
   try {{
     const headers = {{"Content-Type": "application/json"}};
     if (API_KEY) headers["X-API-Key"] = API_KEY;
-    const res = await fetch(`${{API}}/api/v1/chat/${{BOT_ID}}`, {{
+    const res = await chatFetch(`${{API}}/api/v1/chat/${{BOT_ID}}`, {{
       method: "POST", headers,
       body: JSON.stringify({{message: txt, session_id: SESSION}})
     }});
@@ -2403,7 +2583,7 @@ async function uploadPdf(file) {{
     formData.append("session_id", SESSION);
     const headers = {{}};
     if (API_KEY) headers["X-API-Key"] = API_KEY;
-    const res = await fetch(`${{API}}/api/v1/chat/${{BOT_ID}}/upload`, {{ method: "POST", headers, body: formData }});
+    const res = await chatFetch(`${{API}}/api/v1/chat/${{BOT_ID}}/upload`, {{ method: "POST", headers, body: formData }});
     const data = await res.json();
     document.getElementById("typing")?.remove();
     if (!res.ok) throw new Error(data.detail || "Error al procesar el documento");
@@ -2476,7 +2656,7 @@ async function submitContactForm() {{
   try {{
     const headers = {{"Content-Type": "application/json"}};
     if (API_KEY) headers["X-API-Key"] = API_KEY;
-    const res = await fetch(`${{API}}/api/v1/chat/${{BOT_ID}}/contact-request`, {{
+    const res = await chatFetch(`${{API}}/api/v1/chat/${{BOT_ID}}/contact-request`, {{
       method: "POST", headers,
       body: JSON.stringify({{name, email: email || null, phone: phone || null, question, session_id: SESSION}}),
     }});
@@ -2553,7 +2733,7 @@ async function submitBotForm() {{
   try {{
     const headers = {{}};
     if (API_KEY) headers["X-API-Key"] = API_KEY;
-    const res = await fetch(`${{API}}/api/v1/chat/${{BOT_ID}}/forms/${{currentBotForm.id}}/submit`, {{
+    const res = await chatFetch(`${{API}}/api/v1/chat/${{BOT_ID}}/forms/${{currentBotForm.id}}/submit`, {{
       method: "POST", headers, body: fd,
     }});
     const data = await res.json();
@@ -2748,6 +2928,7 @@ async def chat_page(bot_id: str, request: Request, key: Optional[str] = None, db
         avatar_js=js_str(avatar_html)[1:-1],  # sin comillas: se inserta dentro de un template literal ya entrecomillado
         api_url_js=js_str(api_url),
         api_key_js=js_str(key) if key else "null",
+        require_login_js="true" if bot.require_login else "false",
         suggested_questions_js=json.dumps(bot.suggested_questions or []).replace("</", "<\/"),
         help_button_html=help_button_html,
         help_menu_html=help_menu_html,
@@ -2763,10 +2944,28 @@ async def chat_page(bot_id: str, request: Request, key: Optional[str] = None, db
     return HTMLResponse(content=page_html)
 
 
-async def _authorize_public_chat(bot_id: str, request: Request, db: AsyncSession) -> None:
+async def _authorize_public_chat(bot_id: str, request: Request, db: AsyncSession) -> Optional[ChatUser]:
+    """Control de acceso del chat público. Devuelve el usuario del chat (bots con login) o None.
+
+    1) API keys: si el bot tiene keys activas, exige una válida en X-API-Key.
+    2) Login: si el bot tiene require_login, exige un token de sesión válido de ESE bot
+       (Authorization: Bearer ...); sin él, 401.
+    Un bot sin keys ni login queda abierto como siempre — los ya embebidos no se rompen."""
+    await _check_api_key(bot_id, request, db)
+    bot = await db.get(Chatbot, bot_id)
+    if bot is None or not bot.require_login:
+        return None
+    auth = request.headers.get("authorization", "")
+    token = auth[7:].strip() if auth.lower().startswith("bearer ") else None
+    user = await chat_login.user_from_token(db, token, bot_id)
+    if user is None:
+        raise HTTPException(401, "Iniciá sesión para usar este chat", headers={"WWW-Authenticate": 'Bearer realm="chat"'})
+    return user
+
+
+async def _check_api_key(bot_id: str, request: Request, db: AsyncSession) -> None:
     """Si el bot tiene API keys activas configuradas, exige una válida en X-API-Key (y su
-    allowed_origins si tiene alguno definido). Si no tiene ninguna key activa, deja el chat
-    abierto como hasta ahora — así los bots ya embebidos sin este control no se rompen."""
+    allowed_origins si tiene alguno definido). Si no tiene ninguna key activa, no exige nada."""
     result = await db.execute(select(APIKey).where(APIKey.chatbot_id == bot_id, APIKey.is_active == True))
     keys = result.scalars().all()
     if not keys:
@@ -2799,7 +2998,7 @@ async def chat_api(
     db: AsyncSession = Depends(get_db),
 ):
     """Endpoint POST de la API de chat."""
-    await _authorize_public_chat(bot_id, request, db)
+    chat_user = await _authorize_public_chat(bot_id, request, db)
     svc = ChatService(db)
     try:
         result = await svc.chat(
@@ -2808,6 +3007,7 @@ async def chat_api(
             user_message=data.message,
             ip_address=get_client_ip(request),
             user_agent=request.headers.get("user-agent"),
+            chat_user_id=chat_user.id if chat_user else None,
         )
         return result
     except BotUnavailable as e:
@@ -2840,7 +3040,7 @@ async def chat_upload_pdf(
         raise HTTPException(404, "Chatbot no disponible")
     if not bot.allow_user_uploads:
         raise HTTPException(403, "Este bot no tiene habilitada la subida de documentos")
-    await _authorize_public_chat(bot_id, request, db)
+    chat_user = await _authorize_public_chat(bot_id, request, db)
 
     content = await file.read()
     if len(content) > settings.chat_upload_max_size_bytes:
@@ -2885,6 +3085,7 @@ async def chat_upload_pdf(
         text=text,
         ip_address=get_client_ip(request),
         user_agent=request.headers.get("user-agent"),
+        chat_user_id=chat_user.id if chat_user else None,
     )
 
     notice = ""
@@ -2918,16 +3119,17 @@ async def submit_contact_request(
         raise HTTPException(404, "Chatbot no disponible")
     if not bot.contact_email and not bot.contact_whatsapp:
         raise HTTPException(403, "Este bot no tiene habilitado el contacto con una persona")
-    await _authorize_public_chat(bot_id, request, db)
+    chat_user = await _authorize_public_chat(bot_id, request, db)
 
     conversation_id = None
     if data.session_id:
-        conv = await db.scalar(
-            select(Conversation)
-            .where(Conversation.chatbot_id == bot_id, Conversation.session_id == data.session_id,
-                   Conversation.is_active == True)
-            .order_by(Conversation.started_at.desc())
-        )
+        stmt = (select(Conversation)
+                .where(Conversation.chatbot_id == bot_id, Conversation.session_id == data.session_id,
+                       Conversation.is_active == True)
+                .order_by(Conversation.started_at.desc()))
+        if chat_user:  # solo sus propias conversaciones: otro usuario no puede colgarse de un session_id ajeno
+            stmt = stmt.where(Conversation.chat_user_id == chat_user.id)
+        conv = await db.scalar(stmt)
         conversation_id = conv.id if conv else None
 
     req = HumanContactRequest(
@@ -2965,7 +3167,7 @@ async def submit_bot_form(bot_id: str, form_id: str, request: Request, db: Async
     bot = await db.get(Chatbot, bot_id)
     if not bot or not bot.is_active or not bot.is_public:
         raise HTTPException(404, "Chatbot no disponible")
-    await _authorize_public_chat(bot_id, request, db)
+    chat_user = await _authorize_public_chat(bot_id, request, db)
 
     form = await db.get(BotForm, form_id, options=[selectinload(BotForm.fields)])
     if not form or form.chatbot_id != bot_id or not form.is_active:
@@ -3032,12 +3234,13 @@ async def submit_bot_form(bot_id: str, form_id: str, request: Request, db: Async
 
     conversation_id = None
     if session_id:
-        conv = await db.scalar(
-            select(Conversation)
-            .where(Conversation.chatbot_id == bot_id, Conversation.session_id == session_id,
-                   Conversation.is_active == True)
-            .order_by(Conversation.started_at.desc())
-        )
+        stmt = (select(Conversation)
+                .where(Conversation.chatbot_id == bot_id, Conversation.session_id == session_id,
+                       Conversation.is_active == True)
+                .order_by(Conversation.started_at.desc()))
+        if chat_user:
+            stmt = stmt.where(Conversation.chat_user_id == chat_user.id)
+        conv = await db.scalar(stmt)
         conversation_id = conv.id if conv else None
 
     submission = BotFormSubmission(
@@ -3248,7 +3451,9 @@ async def list_conversations(bot_id: Optional[str] = None,
             filters.append(Conversation.chatbot_id.in_(visible))
     total = await db.scalar(select(func.count(Conversation.id)).where(*filters)) or 0
     rows = (await db.execute(
-        select(Conversation, Chatbot.name).join(Chatbot, Chatbot.id == Conversation.chatbot_id)
+        select(Conversation, Chatbot.name, ChatUser.username)
+        .join(Chatbot, Chatbot.id == Conversation.chatbot_id)
+        .outerjoin(ChatUser, ChatUser.id == Conversation.chat_user_id)
         .where(*filters)
         # El id desempata: sin él, dos inicios iguales podrían repetirse o saltearse entre páginas
         .order_by(Conversation.started_at.desc(), Conversation.id.desc())
@@ -3256,10 +3461,10 @@ async def list_conversations(bot_id: Optional[str] = None,
     )).all()
     return {"total": total, "page": page, "page_size": page_size,
             "items": [{"id": c.id, "chatbot_id": c.chatbot_id, "chatbot_name": name,
-                       "session_id": c.session_id,
+                       "session_id": c.session_id, "chat_user": chat_username,
                        "total_messages": c.total_messages, "total_tokens": c.total_tokens,
                        "started_at": c.started_at.isoformat(),
-                       "last_activity": c.last_activity.isoformat()} for c, name in rows]}
+                       "last_activity": c.last_activity.isoformat()} for c, name, chat_username in rows]}
 
 
 MAX_EXPORT_CONVERSATIONS = 5000
@@ -3302,13 +3507,16 @@ async def export_conversations(data: ConversationExport, payload: dict = Depends
         raise HTTPException(413, f"Son {total} conversaciones; el máximo por archivo es {MAX_EXPORT_CONVERSATIONS}. "
                                  "Filtrá por bot o seleccioná menos.")
     rows = (await db.execute(
-        select(Conversation, Chatbot.name).join(Chatbot, Chatbot.id == Conversation.chatbot_id)
+        select(Conversation, Chatbot.name, ChatUser.username)
+        .join(Chatbot, Chatbot.id == Conversation.chatbot_id)
+        .outerjoin(ChatUser, ChatUser.id == Conversation.chat_user_id)
         .where(*filters).order_by(Conversation.started_at.desc(), Conversation.id.desc())
     )).all()
-    convs = [{"bot": name, "id": c.id, "session_id": c.session_id, "ip": valid_ip(c.ip_address) or "No registrada",
+    convs = [{"bot": name, "id": c.id, "session_id": c.session_id, "chat_user": chat_username or "",
+              "ip": valid_ip(c.ip_address) or "No registrada",
               "started_at": c.started_at, "last_activity": c.last_activity,
               "total_messages": c.total_messages, "total_tokens": c.total_tokens, "chat": ""}
-             for c, name in rows]
+             for c, name, chat_username in rows]
     bot_of = {c["id"]: c["bot"] for c in convs}
     conv_by_id = {c["id"]: c for c in convs}
     order = {c["id"]: i for i, c in enumerate(convs)}
@@ -3321,6 +3529,7 @@ async def export_conversations(data: ConversationExport, payload: dict = Depends
         msgs.extend({"bot": bot_of[m.conversation_id], "conversation_id": m.conversation_id,
                      "created_at": m.created_at, "role": m.role.value, "content": m.content,
                      "ip": conv_by_id[m.conversation_id]["ip"],
+                     "chat_user": conv_by_id[m.conversation_id]["chat_user"],
                      "model_used": m.model_used, "total_tokens": m.total_tokens,
                      "cost_usd": m.cost_usd, "latency_ms": m.latency_ms} for m in part)
     # Mismo orden que la hoja de conversaciones (más recientes primero); dentro de cada una, cronológico
@@ -3366,3 +3575,282 @@ async def conversation_messages(conv_id: str, payload: dict = Depends(require_ro
              "model_used": m.model_used, "total_tokens": m.total_tokens,
              "embedding_tokens": m.embedding_tokens, "cost_usd": m.cost_usd,
              "latency_ms": m.latency_ms, "created_at": m.created_at.isoformat()} for m in msgs]
+
+# ═══════════════════════════════════════════════════════════════
+# CHAT PRIVADO — usuarios propios de cada bot con login (chatbots.require_login)
+# ═══════════════════════════════════════════════════════════════
+
+chat_users_router = APIRouter(prefix="/chatbots/{bot_id}/chat-users", tags=["chat-users"])
+
+MAX_CHAT_USERS_IMPORT = 500
+
+
+class ChatLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class ChatUserCreate(BaseModel):
+    username: str
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    password: Optional[str] = None  # vacío = se genera una y se devuelve una sola vez
+
+
+class ChatUserUpdate(BaseModel):
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+class ChatUserPassword(BaseModel):
+    password: Optional[str] = None  # vacío = se genera una
+
+
+class ChatUsersImport(BaseModel):
+    users: List[ChatUserCreate]
+
+
+def _chat_user_json(u: ChatUser) -> dict:
+    now = datetime.now(timezone.utc)
+    return {"id": u.id, "username": u.username, "full_name": u.full_name or "", "email": u.email or "",
+            "is_active": u.is_active, "locked": bool(u.locked_until and u.locked_until > now),
+            "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+            "created_at": u.created_at.isoformat()}
+
+
+async def _new_chat_user(bot_id: str, data: ChatUserCreate, db: AsyncSession) -> tuple[ChatUser, Optional[str]]:
+    """Valida y arma (sin guardar) un usuario del chat. Devuelve (usuario, contraseña generada o None)."""
+    username = chat_login.normalize_username(data.username)  # ValueError con mensaje para el admin
+    email = (data.email or "").strip() or None
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("El email no es válido")
+    generated = None
+    password = data.password
+    if not password:
+        password = generated = chat_login.generate_password()
+    chat_login.validate_password(password)
+    user = ChatUser(chatbot_id=bot_id, username=username, full_name=(data.full_name or "").strip()[:200] or None,
+                    email=email, password_hash=hash_password(password))
+    return user, generated
+
+
+@chat_users_router.get("/")
+async def list_chat_users(bot_id: str, payload: dict = Depends(require_role("admin")), db: AsyncSession = Depends(get_db)):
+    await _get_owned_chatbot(bot_id, payload, db)
+    users = (await db.execute(select(ChatUser).where(ChatUser.chatbot_id == bot_id).order_by(ChatUser.username))).scalars().all()
+    return [_chat_user_json(u) for u in users]
+
+
+@chat_users_router.post("/", status_code=201)
+async def create_chat_user(bot_id: str, data: ChatUserCreate, payload: dict = Depends(require_role("admin")),
+                           db: AsyncSession = Depends(get_db)):
+    await _get_owned_chatbot(bot_id, payload, db)
+    try:
+        user, generated = await _new_chat_user(bot_id, data, db)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if await db.scalar(select(ChatUser.id).where(ChatUser.chatbot_id == bot_id, ChatUser.username == user.username)):
+        raise HTTPException(409, "Ya existe un usuario con ese nombre en este bot")
+    db.add(user)
+    await db.commit()
+    logger.info("chat_user_created", bot_id=bot_id, chat_user=user.username, by=payload["sub"])
+    return {**_chat_user_json(user), "generated_password": generated}
+
+
+@chat_users_router.post("/import", status_code=201)
+async def import_chat_users(bot_id: str, data: ChatUsersImport, payload: dict = Depends(require_role("admin")),
+                            db: AsyncSession = Depends(get_db)):
+    """Alta masiva. Cada fila se valida por separado: las buenas se crean, las malas se informan."""
+    await _get_owned_chatbot(bot_id, payload, db)
+    if not data.users:
+        raise HTTPException(400, "No hay usuarios para importar")
+    if len(data.users) > MAX_CHAT_USERS_IMPORT:
+        raise HTTPException(413, f"Se pueden importar hasta {MAX_CHAT_USERS_IMPORT} usuarios por vez")
+    existing = set((await db.execute(select(ChatUser.username).where(ChatUser.chatbot_id == bot_id))).scalars().all())
+    created, errors = [], []
+    for i, row in enumerate(data.users, start=1):
+        try:
+            user, generated = await _new_chat_user(bot_id, row, db)
+            if user.username in existing:
+                raise ValueError("ya existe")
+        except ValueError as e:
+            errors.append({"row": i, "username": row.username, "error": str(e)})
+            continue
+        existing.add(user.username)
+        db.add(user)
+        created.append({"username": user.username, "full_name": user.full_name or "", "password": generated})
+    await db.commit()
+    logger.info("chat_users_imported", bot_id=bot_id, created=len(created), errors=len(errors), by=payload["sub"])
+    return {"created": created, "errors": errors}
+
+
+async def _chat_user_of_bot(bot_id: str, user_id: str, db: AsyncSession) -> ChatUser:
+    user = await db.get(ChatUser, user_id)
+    if not user or user.chatbot_id != bot_id:
+        raise HTTPException(404, "Usuario no encontrado")
+    return user
+
+
+@chat_users_router.patch("/{user_id}")
+async def update_chat_user(bot_id: str, user_id: str, data: ChatUserUpdate,
+                           payload: dict = Depends(require_role("admin")), db: AsyncSession = Depends(get_db)):
+    await _get_owned_chatbot(bot_id, payload, db)
+    user = await _chat_user_of_bot(bot_id, user_id, db)
+    if data.full_name is not None:
+        user.full_name = data.full_name.strip()[:200] or None
+    if data.email is not None:
+        email = data.email.strip() or None
+        if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise HTTPException(400, "El email no es válido")
+        user.email = email
+    if data.is_active is not None:
+        user.is_active = data.is_active
+        if data.is_active:  # reactivar también destraba la cuenta
+            user.failed_attempts, user.locked_until = 0, None
+    await db.commit()
+    return _chat_user_json(user)
+
+
+@chat_users_router.post("/{user_id}/password")
+async def reset_chat_user_password(bot_id: str, user_id: str, data: ChatUserPassword,
+                                   payload: dict = Depends(require_role("admin")), db: AsyncSession = Depends(get_db)):
+    """Cambia la contraseña (y destraba la cuenta). Sin `password` genera una y la devuelve una sola vez."""
+    await _get_owned_chatbot(bot_id, payload, db)
+    user = await _chat_user_of_bot(bot_id, user_id, db)
+    generated = None
+    password = data.password
+    if not password:
+        password = generated = chat_login.generate_password()
+    try:
+        chat_login.validate_password(password)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    user.password_hash = hash_password(password)
+    user.failed_attempts, user.locked_until = 0, None
+    await db.commit()
+    logger.info("chat_user_password_reset", bot_id=bot_id, chat_user=user.username, by=payload["sub"])
+    return {"generated_password": generated}
+
+
+@chat_users_router.delete("/{user_id}", status_code=204)
+async def delete_chat_user(bot_id: str, user_id: str, payload: dict = Depends(require_role("admin")),
+                           db: AsyncSession = Depends(get_db)):
+    await _get_owned_chatbot(bot_id, payload, db)
+    user = await _chat_user_of_bot(bot_id, user_id, db)
+    await db.delete(user)  # sus conversaciones se conservan (chat_user_id queda en NULL)
+    await db.commit()
+    logger.info("chat_user_deleted", bot_id=bot_id, chat_user=user.username, by=payload["sub"])
+
+
+def _chat_login_key(request: Request) -> str:
+    return f"rl:chat_login_fail:{get_client_ip(request)}"
+
+
+async def _chat_login_check_blocked(request: Request) -> None:
+    """Corta si esta IP ya acumuló demasiados intentos FALLIDOS en la ventana. Solo cuentan los
+    fallidos: en una oficina todos salen con la misma IP pública y los ingresos correctos no
+    pueden bloquear a los demás. El bloqueo por cuenta está en chat_login.authenticate.
+    Si Redis no está, no se bloquea (mismo criterio que el resto)."""
+    try:
+        import redis.asyncio as redis_async
+        r = redis_async.from_url(settings.REDIS_URL, decode_responses=True)
+        current = int(await r.get(_chat_login_key(request)) or 0)
+        await r.aclose()
+    except Exception:
+        return
+    if current >= settings.CHAT_LOGIN_RATE_LIMIT:
+        raise HTTPException(429, "Demasiados intentos. Probá de nuevo en un momento.",
+                            headers={"Retry-After": str(settings.CHAT_LOGIN_RATE_WINDOW_SECONDS)})
+
+
+async def _chat_login_register_failure(request: Request) -> None:
+    try:
+        import redis.asyncio as redis_async
+        r = redis_async.from_url(settings.REDIS_URL, decode_responses=True)
+        key = _chat_login_key(request)
+        if await r.incr(key) == 1:
+            await r.expire(key, settings.CHAT_LOGIN_RATE_WINDOW_SECONDS)
+        await r.aclose()
+    except Exception:
+        return
+
+
+@chat_router.post("/{bot_id}/login")
+async def chat_login_endpoint(bot_id: str, data: ChatLoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Ingreso de un usuario al chat privado de un bot. Devuelve el token que el chat manda en
+    `Authorization: Bearer` en cada mensaje. Siempre el mismo error si algo falla."""
+    bot = await db.get(Chatbot, bot_id)
+    if not bot or not bot.is_active or not bot.is_public:
+        raise HTTPException(404, "Chatbot no disponible")
+    if not bot.require_login:
+        raise HTTPException(400, "Este chat no requiere ingresar con usuario")
+    await _check_api_key(bot_id, request, db)
+    await _chat_login_check_blocked(request)
+    user = await chat_login.authenticate(db, bot_id, data.username, data.password)
+    if user is None:
+        await _chat_login_register_failure(request)
+        logger.warning("chat_login_failed", bot_id=bot_id, ip=get_client_ip(request))
+        raise HTTPException(401, "Usuario o contraseña incorrectos, o cuenta bloqueada por unos minutos")
+    logger.info("chat_login_ok", bot_id=bot_id, chat_user=user.username, ip=get_client_ip(request))
+    return {"token": chat_login.create_chat_token(user.id, bot_id),
+            "expires_in": settings.CHAT_LOGIN_TOKEN_HOURS * 3600,
+            "name": user.full_name or user.username}
+
+
+# ─── Historial del usuario del chat privado ──────────────────────
+# Solo lectura y solo de lo propio: la conversación tiene que ser del bot y del usuario del token.
+
+HISTORY_TITLE_CHARS = 80
+HISTORY_MAX = 50
+
+
+async def _history_user(bot_id: str, request: Request, db: AsyncSession) -> ChatUser:
+    bot = await db.get(Chatbot, bot_id)
+    if not bot or not bot.is_active or not bot.is_public:
+        raise HTTPException(404, "Chatbot no disponible")
+    if not bot.require_login:
+        raise HTTPException(400, "Este chat no guarda un historial por usuario")
+    user = await _authorize_public_chat(bot_id, request, db)  # 401 si falta o venció la sesión
+    return user
+
+
+@chat_router.get("/{bot_id}/conversations")
+async def my_conversations(bot_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Las conversaciones del usuario logueado, de la más reciente a la más vieja. El título es su
+    primera pregunta recortada."""
+    user = await _history_user(bot_id, request, db)
+    convs = (await db.execute(
+        select(Conversation)
+        .where(Conversation.chatbot_id == bot_id, Conversation.chat_user_id == user.id, Conversation.total_messages > 0)
+        .order_by(Conversation.last_activity.desc()).limit(HISTORY_MAX)
+    )).scalars().all()
+    titles = {}
+    if convs:
+        first_questions = (await db.execute(
+            select(Message.conversation_id, Message.content)
+            .where(Message.conversation_id.in_([c.id for c in convs]), Message.role == MessageRole.user)
+            .distinct(Message.conversation_id)
+            .order_by(Message.conversation_id, Message.created_at)
+        )).all()
+        titles = {cid: " ".join((content or "").split()) for cid, content in first_questions}
+    def title(c):
+        t = titles.get(c.id) or "Conversación"
+        return t if len(t) <= HISTORY_TITLE_CHARS else t[:HISTORY_TITLE_CHARS - 1].rstrip() + "…"
+    return [{"id": c.id, "title": title(c), "total_messages": c.total_messages,
+             "started_at": c.started_at.isoformat(), "last_activity": c.last_activity.isoformat()} for c in convs]
+
+
+@chat_router.get("/{bot_id}/conversations/{conv_id}")
+async def my_conversation(bot_id: str, conv_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    """Los mensajes de una conversación propia, más el session_id para poder seguirla."""
+    user = await _history_user(bot_id, request, db)
+    conv = await db.get(Conversation, conv_id)
+    if not conv or conv.chatbot_id != bot_id or conv.chat_user_id != user.id:
+        raise HTTPException(404, "Conversación no encontrada")  # igual para "no existe" y "es de otro"
+    msgs = (await db.execute(
+        select(Message).where(Message.conversation_id == conv_id, Message.role != MessageRole.system)
+        .order_by(Message.created_at)
+    )).scalars().all()
+    return {"id": conv.id, "session_id": conv.session_id,
+            "messages": [{"role": m.role.value, "content": m.content, "created_at": m.created_at.isoformat()} for m in msgs]}

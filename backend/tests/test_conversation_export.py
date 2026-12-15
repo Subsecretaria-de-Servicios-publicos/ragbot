@@ -21,13 +21,13 @@ WHEN = datetime(2026, 12, 10, 15, 0, tzinfo=timezone.utc)
 
 
 def conv(**kw):
-    return {"bot": "Bot", "id": "c1", "session_id": "s1", "ip": "200.45.1.2", "started_at": WHEN,
+    return {"bot": "Bot", "id": "c1", "session_id": "s1", "chat_user": "ana", "ip": "200.45.1.2", "started_at": WHEN,
             "last_activity": WHEN, "total_messages": 2, "total_tokens": 10, "chat": "", **kw}
 
 
 def msg(content, **kw):
     return {"bot": "Bot", "conversation_id": "c1", "created_at": WHEN, "role": "user", "content": content,
-            "ip": "200.45.1.2", "model_used": None, "total_tokens": 0, "cost_usd": None, "latency_ms": None, **kw}
+            "chat_user": "ana", "ip": "200.45.1.2", "model_used": None, "total_tokens": 0, "cost_usd": None, "latency_ms": None, **kw}
 
 
 class ExportTest(unittest.TestCase):
@@ -39,18 +39,20 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(wb.sheetnames, ["Conversaciones", "Mensajes"])
         self.assertEqual(wb["Conversaciones"]["B1"].value, "ID conversación")
         self.assertEqual(wb["Mensajes"]["D2"].value, "Usuario")
-        self.assertEqual(wb["Conversaciones"]["D2"].value, "200.45.1.2")
-        self.assertEqual(wb["Mensajes"]["F2"].value, "200.45.1.2")
+        self.assertEqual(wb["Conversaciones"]["D2"].value, "ana")
+        self.assertEqual(wb["Conversaciones"]["E2"].value, "200.45.1.2")
+        self.assertEqual(wb["Mensajes"]["F2"].value, "ana")
+        self.assertEqual(wb["Mensajes"]["G2"].value, "200.45.1.2")
 
     def test_fecha_en_hora_argentina(self):
         wb = self.load([conv()], [])
-        self.assertEqual(wb["Conversaciones"]["E2"].value, datetime(2026, 12, 10, 12, 0))
+        self.assertEqual(wb["Conversaciones"]["F2"].value, datetime(2026, 12, 10, 12, 0))
 
     def test_texto_con_formula_queda_como_texto(self):
         for malicioso in ('=HYPERLINK("http://x","clic")', "=1+1", "+cmd|' /C calc'!A0", "@SUM(1)"):
             with self.subTest(malicioso=malicioso):
                 wb = self.load([conv(session_id=malicioso, chat=malicioso)], [msg(malicioso)])
-                for cell in (wb["Conversaciones"]["C2"], wb["Conversaciones"]["I2"], wb["Mensajes"]["E2"]):
+                for cell in (wb["Conversaciones"]["C2"], wb["Conversaciones"]["J2"], wb["Mensajes"]["E2"]):
                     self.assertEqual(cell.data_type, "s")
                     self.assertEqual(cell.value, malicioso)
 
@@ -65,8 +67,8 @@ class ExportTest(unittest.TestCase):
         texto = transcript([msg("hola"), msg("buen día", role="assistant")])
         self.assertEqual(texto, "Usuario: hola\n\nBot: buen día")
         wb = self.load([conv(chat=texto)], [])
-        self.assertEqual(wb["Conversaciones"]["I2"].value, texto)
-        self.assertTrue(wb["Conversaciones"]["I2"].alignment.wrap_text)
+        self.assertEqual(wb["Conversaciones"]["J2"].value, texto)
+        self.assertTrue(wb["Conversaciones"]["J2"].alignment.wrap_text)
 
     def test_chat_larguisimo_se_recorta_con_aviso(self):
         from app.services.conversation_export import transcript

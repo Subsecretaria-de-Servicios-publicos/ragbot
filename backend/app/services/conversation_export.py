@@ -20,8 +20,8 @@ MAX_CELL_CHARS = 32000  # Excel admite 32.767 por celda
 
 ROLE_LABELS = {"user": "Usuario", "assistant": "Bot", "system": "Sistema"}
 
-CONV_HEADERS = ["Bot", "ID conversación", "Sesión", "IP", "Inicio", "Última actividad", "Mensajes", "Tokens", "Chat"]
-MSG_HEADERS = ["Bot", "ID conversación", "Fecha", "Quién", "Mensaje", "IP", "Modelo", "Tokens", "Costo USD", "Latencia (ms)"]
+CONV_HEADERS = ["Bot", "ID conversación", "Sesión", "Usuario", "IP", "Inicio", "Última actividad", "Mensajes", "Tokens", "Chat"]
+MSG_HEADERS = ["Bot", "ID conversación", "Fecha", "Quién", "Mensaje", "Usuario", "IP", "Modelo", "Tokens", "Costo USD", "Latencia (ms)"]
 WRAP = Alignment(wrap_text=True, vertical="top")
 
 
@@ -76,23 +76,23 @@ def build_xlsx(conversations: Iterable[dict], messages: Iterable[dict]) -> bytes
     wb = Workbook(write_only=True)
     ws_c = wb.create_sheet("Conversaciones")
     ws_c.freeze_panes = "A2"
-    for col, width in zip("ABCDEFGHI", (28, 38, 26, 16, 20, 20, 11, 10, 100)):
+    for col, width in zip("ABCDEFGHIJ", (28, 38, 26, 18, 16, 20, 20, 11, 10, 100)):
         ws_c.column_dimensions[col].width = width
     ws_c.append(_header(ws_c, CONV_HEADERS))
     for c in conversations:
-        ws_c.append([_value(ws_c, v, wrap=(i == 8)) for i, v in enumerate((
-            c["bot"], c["id"], c["session_id"], c["ip"], c["started_at"], c["last_activity"],
+        ws_c.append([_value(ws_c, v, wrap=(i == 9)) for i, v in enumerate((
+            c["bot"], c["id"], c["session_id"], c["chat_user"], c["ip"], c["started_at"], c["last_activity"],
             c["total_messages"], c["total_tokens"], c["chat"]))])
 
     ws_m = wb.create_sheet("Mensajes")
     ws_m.freeze_panes = "A2"
-    for col, width in zip("ABCDEFGHIJ", (28, 38, 20, 10, 90, 16, 24, 10, 12, 13)):
+    for col, width in zip("ABCDEFGHIJK", (28, 38, 20, 10, 90, 18, 16, 24, 10, 12, 13)):
         ws_m.column_dimensions[col].width = width
     ws_m.append(_header(ws_m, MSG_HEADERS))
     for m in messages:
         ws_m.append([_value(ws_m, v, wrap=(i == 4)) for i, v in enumerate((
             m["bot"], m["conversation_id"], m["created_at"], ROLE_LABELS.get(m["role"], m["role"]),
-            m["content"], m["ip"], m["model_used"], m["total_tokens"], m["cost_usd"], m["latency_ms"]))])
+            m["content"], m["chat_user"], m["ip"], m["model_used"], m["total_tokens"], m["cost_usd"], m["latency_ms"]))])
 
     buf = io.BytesIO()
     wb.save(buf)

@@ -331,6 +331,44 @@ Pestaña **Acceso**:
   según su rol (viewer, operator), puede hacer lo que su rol permite dentro de ese bot.
 - Quitar la asignación le quita el acceso al bot.
 
+### 12.1 Chat privado (con usuario y contraseña) — admin
+
+Por defecto el chat de un bot es **abierto**: cualquiera con el link o el widget puede conversar.
+Si el bot es para un grupo acotado (por ejemplo, personal de un organismo), se puede hacer **privado**:
+
+1. En **Configuración → Publicación**, marcá **Chat privado: pedir usuario y contraseña** y guardá.
+2. En la pestaña **👥 Usuarios del chat** cargá a las personas que pueden usarlo:
+   - **Agregar:** usuario (letras, números y `. _ @ + -`, sin distinguir mayúsculas), nombre, email opcional y
+     contraseña. Si dejás la contraseña vacía se genera una, que se muestra **una sola vez**: copiala o
+     descargá el CSV y entregásela a la persona por un canal seguro.
+   - **Alta masiva:** pegá una lista, una persona por línea (`usuario, nombre, email, contraseña`); también
+     sirve pegar desde Excel. Hasta 500 por vez; las filas con error se informan y las demás se crean.
+   - **Desactivar / Activar:** corta o devuelve el acceso al instante (aunque la persona tenga la sesión abierta).
+   - **🔑 Nueva contraseña:** genera otra y destraba la cuenta. Las contraseñas no se pueden consultar.
+   - **🗑 Eliminar:** la persona ya no puede ingresar; sus conversaciones se conservan.
+
+Cómo lo vive el usuario: el widget y la página de chat muestran una pantalla de ingreso; recién después
+puede escribir. La sesión dura 12 horas y solo en esa pestaña del navegador; hay un botón **Salir**.
+
+**Historial:** una vez dentro, el botón 🕘 abre **Mis conversaciones**: la lista de sus conversaciones
+anteriores (título = su primera pregunta). Al tocar una se abre completa y puede **seguir escribiendo**
+en ella; el botón **＋ Nueva** empieza otra. Cada persona ve solo las suyas y no puede borrarlas (quedan
+registradas para auditoría). La pantalla de ingreso le avisa que sus conversaciones quedan registradas y
+pueden ser revisadas por los administradores. Al tocar **Salir** (o vencer la sesión) se borra lo que
+quedó en pantalla, para que en una computadora compartida la persona siguiente no vea nada de la anterior.
+
+Cosas a tener en cuenta:
+- Son cuentas **solo de ese bot**: no sirven en el dashboard ni en otro bot, y cada bot tiene su propia lista.
+- Tras **5 intentos fallidos** la cuenta se bloquea 15 minutos (se destraba antes con *Nueva contraseña* o
+  reactivándola). Además hay un tope de intentos fallidos por IP.
+- Cada conversación queda asociada a quien la inició: se ve en el listado de **Conversaciones** y en el Excel
+  exportado (columna *Usuario*). Un usuario no puede leer ni continuar la conversación de otro.
+- Si activás el chat privado y no cargás a nadie, **nadie podrá ingresar**.
+- Solo el admin lo activa y gestiona los usuarios; un operador no.
+- Limitación: el widget publica en su configuración los textos de bienvenida, las preguntas sugeridas y los
+  formularios del bot, que se ven sin ingresar. Lo que se protege es la **conversación** (las respuestas del
+  bot, que salen de sus documentos), no esos textos. No pongas datos sensibles ahí.
+
 ---
 
 ## 13. Cómo se comporta el bot (importante para configurar bien)

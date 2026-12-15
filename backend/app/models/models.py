@@ -112,6 +112,8 @@ class Chatbot(Base):
     owner_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_public: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Chat privado: exige ingresar con un usuario del bot (ChatUser) antes de poder conversar.
+    require_login: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     # AI Config
     ai_provider: Mapped[AIProvider] = mapped_column(SAEnum(AIProvider), default=AIProvider.google)
@@ -259,6 +261,8 @@ class Conversation(Base):
     chatbot_id: Mapped[str] = mapped_column(String(36), ForeignKey("chatbots.id", ondelete="CASCADE"))
     session_id: Mapped[str] = mapped_column(String(100), nullable=False)
     user_identifier: Mapped[Optional[str]] = mapped_column(String(255))  # email o fingerprint
+    # Usuario del chat que la inició (bots con login); NULL en el chat público.
+    chat_user_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("chat_users.id", ondelete="SET NULL"))
     ip_address: Mapped[Optional[str]] = mapped_column(String(45))
     user_agent: Mapped[Optional[str]] = mapped_column(String(500))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -337,6 +341,28 @@ class AIProviderConfig(Base):
 
 
 # ─── ChatbotAssignment ────────────────────────────────────────
+class ChatUser(Base):
+    """Persona habilitada para conversar con UN bot con login (chatbots.require_login). Son
+    cuentas propias de ese bot: no son usuarios del dashboard y no sirven para otro bot."""
+    __tablename__ = "chat_users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    chatbot_id: Mapped[str] = mapped_column(String(36), ForeignKey("chatbots.id", ondelete="CASCADE"), nullable=False)
+    username: Mapped[str] = mapped_column(String(100), nullable=False)  # siempre en minúsculas
+    full_name: Mapped[Optional[str]] = mapped_column(String(200))
+    email: Mapped[Optional[str]] = mapped_column(String(255))
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("chatbot_id", "username", name="uq_chat_user_bot_username"),
+    )
+
+
 class ChatbotAssignment(Base):
     """Da acceso a un usuario (no dueño) a un chatbot puntual — separa 'qué puede hacer'
     (el rol global: operator/viewer/...) de 'sobre qué bot puede hacerlo'."""

@@ -87,14 +87,18 @@ class ChatService:
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
         user_identifier: Optional[str] = None,
+        chat_user_id: Optional[str] = None,
     ) -> Conversation:
-        result = await self.db.execute(
-            select(Conversation)
-            .where(Conversation.chatbot_id == chatbot_id)
-            .where(Conversation.session_id == session_id)
-            .where(Conversation.is_active == True)
-        )
-        conv = result.scalar_one_or_none()
+        query = (select(Conversation)
+                 .where(Conversation.chatbot_id == chatbot_id)
+                 .where(Conversation.session_id == session_id)
+                 .where(Conversation.is_active == True))
+        if chat_user_id:
+            # Bots con login: la conversación es de quien la inició. Con un session_id ajeno no se
+            # encuentra nada y se abre una conversación nueva, así nadie lee ni continúa la de otro.
+            query = query.where(Conversation.chat_user_id == chat_user_id)
+        result = await self.db.execute(query)
+        conv = result.scalars().first()
 
         if not conv:
             conv = Conversation(
@@ -103,6 +107,7 @@ class ChatService:
                 ip_address=ip_address,
                 user_agent=user_agent,
                 user_identifier=user_identifier,
+                chat_user_id=chat_user_id,
             )
             self.db.add(conv)
             await self.db.execute(
@@ -121,11 +126,13 @@ class ChatService:
         text: str,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
+        chat_user_id: Optional[str] = None,
     ) -> Conversation:
         """Guarda el texto (ya extraído y acotado por el router) de un PDF subido por el
         usuario, asociado a ESA conversación puntual. No se indexa en la base de conocimiento
         del bot: una subida nueva reemplaza a la anterior dentro de la misma conversación."""
-        conv = await self.get_or_create_conversation(chatbot_id, session_id, ip_address, user_agent)
+        conv = await self.get_or_create_conversation(chatbot_id, session_id, ip_address, user_agent,
+                                                     chat_user_id=chat_user_id)
         conv.uploaded_doc_filename = filename[:255]
         conv.uploaded_doc_text = text
         await self.db.commit()
@@ -167,6 +174,7 @@ class ChatService:
         user_message: str,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
+        chat_user_id: Optional[str] = None,
     ) -> dict:
         """
         Pipeline completo de chat:
@@ -195,7 +203,8 @@ class ChatService:
         enforce_monthly_limit(chatbot)
 
         # 2. Conversación
-        conv = await self.get_or_create_conversation(chatbot_id, session_id, ip_address, user_agent)
+        conv = await self.get_or_create_conversation(chatbot_id, session_id, ip_address, user_agent,
+                                                     chat_user_id=chat_user_id)
 
         # Filtro de entrada anti prompt-injection: determinístico, corta antes de gastar
         # embeddings o tokens del LLM (no depende de que el modelo obedezca las reglas).

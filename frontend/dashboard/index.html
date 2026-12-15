@@ -540,6 +540,7 @@
         <div class="tab active" onclick="switchBotTab('documents', this)">📄 Documentos</div>
         <div class="tab" onclick="switchBotTab('config', this)">⚙️ Configuración</div>
         <div class="tab" id="bot-nav-tab-access" onclick="switchBotTab('access', this)">🔑 Acceso</div>
+        <div class="tab" id="bot-nav-tab-chatusers" onclick="switchBotTab('chatusers', this)">👥 Usuarios del chat</div>
         <div class="tab" id="bot-nav-tab-embed" onclick="switchBotTab('embed', this)">🔗 Embed</div>
         <div class="tab" onclick="switchBotTab('stats', this)">📈 Estadísticas</div>
         <div class="tab" onclick="switchBotTab('contact-requests', this)">📨 Consultas</div>
@@ -720,6 +721,11 @@
             </label>
             <div class="form-hint">Si está desmarcado, el widget y la página de chat de este bot no responden a nadie, aunque tengan el link o el bot_id.</div>
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:14px">
+              <input type="checkbox" id="cfg-require-login">
+              <span>Chat privado: pedir usuario y contraseña para conversar</span>
+            </label>
+            <div class="form-hint">Con esto activado, el widget y la página de chat piden ingresar antes de poder escribir, y solo conversan quienes estén cargados en la pestaña <b>👥 Usuarios del chat</b>. Si lo activás sin usuarios cargados, nadie podrá usar el bot. Sigue siendo un bot público para el resto de los controles (API keys, límite de gasto).</div>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:14px">
               <input type="checkbox" id="cfg-allow-uploads">
               <span>Permitir subir un PDF en el chat para analizarlo</span>
             </label>
@@ -764,6 +770,51 @@
               <thead><tr><th>Usuario</th><th>Email</th><th>Rol</th><th>Acciones</th></tr></thead>
               <tbody id="assignments-table">
                 <tr><td colspan="4" style="text-align:center;color:var(--text3);padding:16px">Cargando...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Usuarios del chat (cuentas propias del bot cuando el chat es privado; solo admin/superadmin) -->
+      <div id="bot-tab-chatusers" style="display:none">
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Usuarios del chat</span>
+            <span class="badge badge-yellow" id="chatusers-status"></span>
+          </div>
+          <div class="panel-body">
+            <p style="font-size:13px;color:var(--text2);margin-bottom:16px">
+              Son las personas que pueden conversar con este bot cuando el chat es privado (se activa en
+              <b>Configuración → Publicación</b>). Son cuentas <b>solo de este bot</b>: no sirven para el dashboard
+              ni para otro bot. Las contraseñas no se pueden ver después de creadas: si alguien la olvida, generá una nueva.
+            </p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+              <input class="form-input" id="cu-username" placeholder="Usuario" autocomplete="off" style="max-width:170px" maxlength="100">
+              <input class="form-input" id="cu-fullname" placeholder="Nombre" autocomplete="off" style="max-width:200px" maxlength="200">
+              <input class="form-input" id="cu-email" placeholder="Email (opcional)" autocomplete="off" style="max-width:220px" maxlength="255">
+              <input class="form-input" id="cu-password" type="text" placeholder="Contraseña (vacío = generar)" autocomplete="off" style="max-width:220px" maxlength="72">
+              <button class="btn btn-primary btn-sm" type="button" onclick="addChatUser()">+ Agregar</button>
+            </div>
+            <details style="margin-bottom:16px">
+              <summary style="cursor:pointer;font-size:13px;color:var(--text2)">Alta masiva (pegar una lista)</summary>
+              <div class="form-hint" style="margin:8px 0">Una persona por línea: <code>usuario, nombre, email, contraseña</code> (solo el usuario es obligatorio; separá con coma, punto y coma o tabulación, también sirve pegar desde Excel). Sin contraseña se genera una. Hasta 500 por vez.</div>
+              <textarea class="form-input" id="cu-import" rows="5" placeholder="maria.lopez, María López, maria@salta.gob.ar&#10;juan.perez, Juan Pérez" style="font-family:var(--mono);font-size:12px"></textarea>
+              <button class="btn btn-secondary btn-sm" type="button" style="margin-top:8px" onclick="importChatUsers()">Importar</button>
+            </details>
+            <div id="chatusers-secret" style="display:none;margin-bottom:16px;padding:12px;border-radius:8px;border:1px solid var(--warning, #d4a017);background:var(--bg3)">
+              <div style="font-weight:600;font-size:13px;margin-bottom:6px">🔑 Contraseñas generadas — guardalas ahora</div>
+              <div class="form-hint" style="margin-bottom:8px">No se vuelven a mostrar. Entregáselas a cada persona por un canal seguro.</div>
+              <pre id="chatusers-secret-list" style="font-family:var(--mono);font-size:12px;white-space:pre-wrap;margin-bottom:8px;max-height:220px;overflow:auto"></pre>
+              <div id="chatusers-import-errors" class="form-hint" style="color:var(--danger);margin-bottom:8px"></div>
+              <button class="btn btn-secondary btn-sm" type="button" onclick="copyChatSecrets()">📋 Copiar</button>
+              <button class="btn btn-secondary btn-sm" type="button" onclick="downloadChatSecrets()">⬇ Descargar CSV</button>
+              <button class="btn btn-secondary btn-sm" type="button" onclick="hideChatSecrets()">Ya las guardé</button>
+            </div>
+            <table>
+              <thead><tr><th>Usuario</th><th>Nombre</th><th>Email</th><th>Estado</th><th>Último ingreso</th><th>Acciones</th></tr></thead>
+              <tbody id="chatusers-table">
+                <tr><td colspan="6" style="text-align:center;color:var(--text3);padding:16px">Cargando...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1015,9 +1066,9 @@
           <table>
             <thead><tr>
               <th style="width:36px"><input type="checkbox" id="conv-select-page" aria-label="Seleccionar las conversaciones de esta página" onchange="toggleConvPage(this.checked)"></th>
-              <th>Bot</th><th>Session</th><th>Mensajes</th><th>Tokens</th><th>Inicio</th><th>Ver</th></tr></thead>
+              <th>Bot</th><th>Usuario</th><th>Session</th><th>Mensajes</th><th>Tokens</th><th>Inicio</th><th>Ver</th></tr></thead>
             <tbody id="all-convs-table">
-              <tr><td colspan="7" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
+              <tr><td colspan="8" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1040,7 +1091,7 @@
               <th>Bot</th><th>Nombre</th><th>Contacto</th><th>Consulta</th><th>Fecha</th><th>Estado</th><th>Acción</th>
             </tr></thead>
             <tbody id="all-contact-requests-table">
-              <tr><td colspan="7" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
+              <tr><td colspan="8" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1057,7 +1108,7 @@
           <table>
             <thead><tr><th>Usuario</th><th>Email</th><th>Rol</th><th>Estado</th><th>Sovra ID</th><th>Último acceso</th><th>Acciones</th></tr></thead>
             <tbody id="users-table">
-              <tr><td colspan="7" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
+              <tr><td colspan="8" style="text-align:center;color:var(--text3);padding:24px">Cargando...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1903,6 +1954,7 @@ async function openBotDetail(botId) {
   const canManage = canManageBotSettings();
   document.getElementById('cfg-admin-panels').style.display = canManage ? '' : 'none';
   document.getElementById('bot-nav-tab-access').style.display = canManage ? '' : 'none';
+  document.getElementById('bot-nav-tab-chatusers').style.display = canManage ? '' : 'none';
   const canEmbed = canUseEmbed();
   document.getElementById('bot-nav-tab-embed').style.display = canEmbed ? '' : 'none';
   document.getElementById('apikeys-panel').style.display = canManage ? '' : 'none';
@@ -1918,6 +1970,8 @@ async function openBotDetail(botId) {
   if (canManage) {
     loadApiKeys(botId);
     loadAssignments(botId);
+    hideChatSecrets();
+    loadChatUsers(botId);
   }
 }
 
@@ -2504,6 +2558,9 @@ async function loadBotConfig(botId) {
     document.getElementById('cfg-top-k').value = bot.top_k || 5;
     document.getElementById('cfg-threshold').value = bot.similarity_threshold || 0.7;
     document.getElementById('cfg-is-public').checked = !!bot.is_public;
+    document.getElementById('cfg-require-login').checked = !!bot.require_login;
+    botRequiresLogin = !!bot.require_login;
+    renderChatUsersStatus();
     document.getElementById('cfg-allow-uploads').checked = !!bot.allow_user_uploads;
     document.getElementById('cfg-allow-web-search').checked = !!bot.allow_web_search;
     document.getElementById('cfg-web-search-max-uses').value = bot.web_search_max_uses || '';
@@ -2724,6 +2781,7 @@ async function saveBotConfig() {
     top_k: parseInt(document.getElementById('cfg-top-k').value),
     similarity_threshold: parseFloat(document.getElementById('cfg-threshold').value),
     is_public: document.getElementById('cfg-is-public').checked,
+    require_login: document.getElementById('cfg-require-login').checked,
     allow_user_uploads: document.getElementById('cfg-allow-uploads').checked,
     allow_web_search: document.getElementById('cfg-allow-web-search').checked,
     web_search_max_uses: parseInt(document.getElementById('cfg-web-search-max-uses').value) || 0,  // 0 = sin tope explícito (usa el default)
@@ -2867,6 +2925,128 @@ async function addAssignment() {
     await api(`/api/v1/chatbots/${currentBotId}/assignments`, 'POST', { user_id: userId });
     toast('Acceso otorgado', 'success');
     loadAssignments(currentBotId);
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+// ═══════════════════════════════════════════════════════════════
+// USUARIOS DEL CHAT (bots con chat privado)
+// ═══════════════════════════════════════════════════════════════
+let botRequiresLogin = false;
+let chatUsersCount = 0;
+let chatSecrets = [];  // [{username, full_name, password}] recién generadas; solo en memoria
+
+function renderChatUsersStatus() {
+  const el = document.getElementById('chatusers-status');
+  if (!el) return;
+  el.className = 'badge ' + (botRequiresLogin ? 'badge-green' : 'badge-yellow');
+  el.textContent = botRequiresLogin
+    ? (chatUsersCount ? 'Chat privado activado' : 'Chat privado activado — sin usuarios, nadie puede ingresar')
+    : 'Chat privado desactivado — el chat es abierto';
+}
+
+async function loadChatUsers(botId) {
+  const tbody = document.getElementById('chatusers-table');
+  try {
+    const users = await api(`/api/v1/chatbots/${botId}/chat-users/`);
+    chatUsersCount = users.length;
+    renderChatUsersStatus();
+    tbody.innerHTML = users.length ? users.map(u => {
+      const state = !u.is_active ? '<span class="badge badge-red">Inactivo</span>'
+        : u.locked ? '<span class="badge badge-yellow">Bloqueado</span>'
+        : '<span class="badge badge-green">Activo</span>';
+      const id = escapeHtml(u.id);
+      return `
+      <tr>
+        <td class="td-main">${escapeHtml(u.username)}</td>
+        <td>${escapeHtml(u.full_name)}</td>
+        <td class="text-sm">${escapeHtml(u.email)}</td>
+        <td>${state}</td>
+        <td class="text-sm">${u.last_login_at ? new Date(u.last_login_at).toLocaleString('es') : 'Nunca'}</td>
+        <td style="white-space:nowrap">
+          <button class="btn btn-secondary btn-sm" onclick="toggleChatUser('${id}', ${!u.is_active})">${u.is_active ? 'Desactivar' : 'Activar'}</button>
+          <button class="btn btn-secondary btn-sm" title="Genera una contraseña nueva (y destraba la cuenta)" onclick="resetChatUserPassword('${id}', '${escapeHtml(u.username)}')">🔑 Nueva contraseña</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteChatUser('${id}', '${escapeHtml(u.username)}')">🗑</button>
+        </td>
+      </tr>`;
+    }).join('')
+      : '<tr><td colspan="6" style="text-align:center;color:var(--text3);padding:16px">Todavía no hay usuarios cargados</td></tr>';
+  } catch(e) { tbody.innerHTML = `<tr><td colspan="6" style="color:var(--danger)">Error: ${escapeHtml(e.message)}</td></tr>`; }
+}
+
+function showChatSecrets(rows, errors = []) {
+  chatSecrets = rows;
+  document.getElementById('chatusers-secret-list').textContent = rows.map(r => `${r.username}  ${r.password}`).join('\n');
+  document.getElementById('chatusers-import-errors').textContent = errors.length
+    ? 'No se pudieron crear: ' + errors.map(e => `fila ${e.row} (${e.username || 'vacío'}): ${e.error}`).join(' · ')
+    : '';
+  document.getElementById('chatusers-secret').style.display = (rows.length || errors.length) ? '' : 'none';
+}
+function hideChatSecrets() { chatSecrets = []; showChatSecrets([]); }
+function copyChatSecrets() {
+  navigator.clipboard.writeText(chatSecrets.map(r => `${r.username}\t${r.password}`).join('\n'))
+    .then(() => toast('Copiado al portapapeles', 'success'));
+}
+function downloadChatSecrets() {
+  // Una celda que empieza con = + - @ se ejecutaría como fórmula al abrir el CSV en Excel
+  const cell = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+  const csv = '\ufeffUsuario,Nombre,Contraseña\r\n' + chatSecrets.map(r => [r.username, r.full_name, r.password].map(cell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = 'usuarios_chat.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function addChatUser() {
+  const val = id => document.getElementById(id).value.trim();
+  const body = { username: val('cu-username'), full_name: val('cu-fullname'), email: val('cu-email'), password: document.getElementById('cu-password').value };
+  if (!body.username) { toast('Ingresá el usuario', 'error'); return; }
+  try {
+    const u = await api(`/api/v1/chatbots/${currentBotId}/chat-users/`, 'POST', body);
+    ['cu-username', 'cu-fullname', 'cu-email', 'cu-password'].forEach(id => { document.getElementById(id).value = ''; });
+    if (u.generated_password) showChatSecrets([{ username: u.username, full_name: u.full_name, password: u.generated_password }]);
+    toast('Usuario creado', 'success');
+    loadChatUsers(currentBotId);
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function importChatUsers() {
+  const rows = document.getElementById('cu-import').value.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+    .map(l => l.split(/[;\t,]/).map(c => c.trim()));
+  if (rows.length && /^(usuario|username)$/i.test(rows[0][0])) rows.shift();  // encabezado pegado desde Excel
+  const users = rows.map(c => ({ username: c[0] || '', full_name: c[1] || null, email: c[2] || null, password: c[3] || null }));
+  if (!users.length) { toast('Pegá al menos una línea', 'error'); return; }
+  try {
+    const res = await api(`/api/v1/chatbots/${currentBotId}/chat-users/import`, 'POST', { users });
+    showChatSecrets(res.created.filter(c => c.password), res.errors);
+    document.getElementById('cu-import').value = '';
+    toast(`${res.created.length} creados${res.errors.length ? `, ${res.errors.length} con error` : ''}`, res.errors.length ? 'info' : 'success');
+    loadChatUsers(currentBotId);
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function toggleChatUser(userId, active) {
+  try {
+    await api(`/api/v1/chatbots/${currentBotId}/chat-users/${userId}`, 'PATCH', { is_active: active });
+    loadChatUsers(currentBotId);
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function resetChatUserPassword(userId, username) {
+  if (!confirm(`¿Generar una contraseña nueva para "${username}"? La anterior deja de servir.`)) return;
+  try {
+    const res = await api(`/api/v1/chatbots/${currentBotId}/chat-users/${userId}/password`, 'POST', {});
+    showChatSecrets([{ username, full_name: '', password: res.generated_password }]);
+    loadChatUsers(currentBotId);
+  } catch(e) { toast(e.message, 'error'); }
+}
+
+async function deleteChatUser(userId, username) {
+  if (!confirm(`¿Eliminar al usuario "${username}"? Sus conversaciones se conservan, pero ya no podrá ingresar.`)) return;
+  try {
+    await api(`/api/v1/chatbots/${currentBotId}/chat-users/${userId}`, 'DELETE');
+    toast('Usuario eliminado', 'success');
+    loadChatUsers(currentBotId);
   } catch(e) { toast(e.message, 'error'); }
 }
 
@@ -3203,17 +3383,18 @@ async function loadAllConversations(page, filterChanged) {
         <td><input type="checkbox" aria-label="Seleccionar conversación" ${convIsSelected(c.id) ? 'checked' : ''}
             onchange="toggleConv('${escapeHtml(c.id)}', this.checked)"></td>
         <td class="td-main">${escapeHtml(c.chatbot_name)}</td>
+        <td class="text-sm">${c.chat_user ? escapeHtml(c.chat_user) : '<span style="color:var(--text3)">—</span>'}</td>
         <td class="text-mono text-sm">${escapeHtml(c.session_id.slice(0,20))}...</td>
         <td>${c.total_messages}</td>
         <td class="text-mono">${formatNum(c.total_tokens)}</td>
         <td class="text-sm">${new Date(c.started_at).toLocaleString('es')}</td>
         <td><button class="btn btn-secondary btn-sm" onclick="viewConversation('${escapeHtml(c.id)}')">👁 Ver</button></td>
-      </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--text3);padding:24px">Sin conversaciones</td></tr>';
+      </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--text3);padding:24px">Sin conversaciones</td></tr>';
     renderConvSelection();
   } catch(e) {
     if (request !== convRequest) return;
     info.textContent = '';
-    tbody.innerHTML = `<tr><td colspan="7" style="color:var(--danger)">Error: ${escapeHtml(e.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="color:var(--danger)">Error: ${escapeHtml(e.message)}</td></tr>`;
   }
 }
 

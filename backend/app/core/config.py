@@ -75,6 +75,14 @@ class Settings(BaseSettings):
     # imagen, no solo PDF (una foto del certificado es un caso común).
     FORM_FILE_MAX_SIZE_MB: int = 10
 
+    # Chat privado (bots con login): cuentas propias de cada bot. Vigencia del token de sesión,
+    # bloqueo de la cuenta tras demasiados intentos fallidos y tope de intentos por IP.
+    CHAT_LOGIN_TOKEN_HOURS: int = 12
+    CHAT_LOGIN_MAX_FAILURES: int = 5
+    CHAT_LOGIN_LOCK_MINUTES: int = 15
+    CHAT_LOGIN_RATE_LIMIT: int = 10
+    CHAT_LOGIN_RATE_WINDOW_SECONDS: int = 60
+
     RATE_LIMIT_REQUESTS: int = 100
     RATE_LIMIT_WINDOW_SECONDS: int = 60
 

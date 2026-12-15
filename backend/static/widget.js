@@ -87,8 +87,8 @@
       display: flex; align-items: center; justify-content: center;
       font-size: 18px; flex-shrink: 0;
     }
-    #rb-header-info { flex: 1; }
-    #rb-bot-name { color: #fff; font-size: 14px; font-weight: 600; }
+    #rb-header-info { flex: 1; min-width: 0; }  /* min-width: 0 deja que el nombre se recorte con "…" en vez de partirse en dos líneas */
+    #rb-bot-name { color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #rb-status { font-size: 11px; color: rgba(255,255,255,0.75); display: flex; align-items: center; gap: 4px; }
     .rb-dot { width: 6px; height: 6px; border-radius: 50%; background: #4ade80; animation: rbBlink 2s infinite; }
     @keyframes rbBlink { 0%,100% { opacity:1; } 50% { opacity:0.4; } }
@@ -293,6 +293,45 @@
       padding: 9px 12px; display: flex; justify-content: center; align-items: center;
       background: linear-gradient(135deg, var(--rb-color, #6c63ff), var(--rb-color2, #a78bfa));
     }
+    /* Chat privado: pantalla de ingreso sobre el chat, debajo de la cabecera */
+    #rb-header { position: relative; z-index: 2; }
+    #rb-login { position: absolute; left: 0; right: 0; bottom: 0; top: 64px; z-index: 1; background: #fff;
+      display: none; align-items: center; justify-content: center; padding: 20px; overflow-y: auto; }
+    #rb-login.open { display: flex; }
+    #rb-login-form { width: 100%; max-width: 300px; text-align: center; }
+    #rb-login-title { font-size: 16px; font-weight: 700; color: #222; margin-bottom: 4px; }
+    #rb-login-form p { font-size: 13px; color: #666; margin: 0 0 14px; }
+    #rb-login-form label { display: block; text-align: left; font-size: 12px; font-weight: 600; color: #555; margin: 10px 0 4px; }
+    #rb-login-form input { width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 10px; font-size: 14px;
+      font-family: inherit; outline: none; background: #fff; color: #222; }
+    #rb-login-form input:focus { border-color: var(--rb-color, #6c63ff); }
+    #rb-login-error { color: #c0392b; font-size: 13px; min-height: 18px; margin-top: 10px; text-align: left; }
+    #rb-login-submit { width: 100%; margin-top: 6px; padding: 11px; border: none; border-radius: 10px; cursor: pointer;
+      background: var(--rb-color, #6c63ff); color: #fff; font-size: 14px; font-weight: 600; font-family: inherit; }
+    #rb-login-submit:disabled { opacity: 0.6; cursor: wait; }
+    #rb-logout { background: rgba(255,255,255,0.18); border: none; cursor: pointer; color: #fff; border-radius: 14px;
+      padding: 0 12px; height: 28px; font-size: 12px; font-family: inherit; display: none; }
+    #rb-logout:hover { background: rgba(255,255,255,0.3); }
+    #rb-login-note { font-size: 11px; color: #888; margin-top: 14px; line-height: 1.4; text-align: center; }
+    #rb-history-btn { background: rgba(255,255,255,0.18); border: none; cursor: pointer; color: #fff; border-radius: 14px;
+      padding: 0 10px; height: 28px; font-size: 13px; font-family: inherit; display: none; }
+    #rb-history-btn:hover { background: rgba(255,255,255,0.3); }
+    /* Historial del usuario: sus conversaciones, debajo de la cabecera */
+    #rb-history { position: absolute; left: 0; right: 0; bottom: 0; top: 64px; z-index: 1; background: #f8f8fc;
+      display: none; flex-direction: column; }
+    #rb-history.open { display: flex; }
+    #rb-history-top { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #fff; border-bottom: 1px solid #eee; }
+    #rb-history-top strong { flex: 1; font-size: 14px; color: #222; }
+    #rb-history-top button { border: none; cursor: pointer; font-family: inherit; font-size: 12px; border-radius: 14px; padding: 6px 12px; }
+    #rb-history-new { background: var(--rb-color, #6c63ff); color: #fff; font-weight: 600; }
+    #rb-history-close { background: #eee; color: #444; }
+    #rb-history-list { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+    .rb-history-item { text-align: left; background: #fff; border: 1px solid #e5e5ef; border-radius: 12px; padding: 10px 12px;
+      cursor: pointer; font-family: inherit; }
+    .rb-history-item:hover { border-color: var(--rb-color, #6c63ff); }
+    .rb-history-item .t { display: block; font-size: 13px; color: #222; overflow-wrap: anywhere; }
+    .rb-history-item .d { display: block; font-size: 11px; color: #888; margin-top: 3px; }
+    .rb-history-empty { text-align: center; color: #888; font-size: 13px; padding: 24px 0; }
     #rb-footer-logo { max-height: 26px; max-width: 75%; width: auto; object-fit: contain; display: block; }
   `;
 
@@ -319,22 +358,182 @@
         forms: Array.isArray(config.forms) ? config.forms : [],  // formularios activos del bot
         showBranding: config.showBranding !== false,
         apiKey: config.apiKey || null,
+        requireLogin: !!config.requireLogin,  // chat privado: pide usuario y contraseña antes de conversar
       };
       this.sessionId = this._getSessionId();
+      this.token = this._loadToken();
       this.isOpen = false;
       this.isTyping = false;
       this.messages = [];
       this._injectStyles();
       this._render();
       this._bindEvents();
+      this._bindLogin();
+    }
+
+    // ─── Chat privado (bots con login) ────────────────────────────
+    // El token de sesión vive solo en esta pestaña (sessionStorage) y es por bot.
+    _tokenKey() { return 'matriabot_chat_token_' + this.config.botId; }
+    _loadToken() {
+      try { return sessionStorage.getItem(this._tokenKey()); } catch (e) { return null; }
+    }
+    _saveToken(token) {
+      // Al salir (o vencerse la sesión) se borra lo que quedó en pantalla: en una computadora compartida
+      // la persona siguiente no tiene que ver el chat de la anterior.
+      if (!token && this.token) { this._closeHistory(); this._resetChat(); }
+      this.token = token || null;
+      try {
+        if (token) sessionStorage.setItem(this._tokenKey(), token); else sessionStorage.removeItem(this._tokenKey());
+      } catch (e) { /* sin storage: la sesión dura lo que dure esta página */ }
+      const logout = document.getElementById('rb-logout');
+      if (logout) logout.style.display = (this.config.requireLogin && token) ? 'inline-block' : 'none';
+      const hist = document.getElementById('rb-history-btn');
+      if (hist) hist.style.display = (this.config.requireLogin && token) ? 'inline-block' : 'none';
+    }
+    _showLogin(msg) {
+      const overlay = document.getElementById('rb-login');
+      if (!overlay) return;
+      this._positionLogin();
+      document.getElementById('rb-login-error').textContent = msg || '';
+      overlay.classList.add('open');
+      if (this.isOpen) setTimeout(() => document.getElementById('rb-login-user').focus(), 50);
+    }
+    // Debajo de la cabecera (deja a la vista el botón de cerrar). Con la ventana cerrada la altura
+    // medida es 0: en ese caso queda el valor por defecto del CSS y se recalcula al abrir.
+    _positionLogin() {
+      const overlay = document.getElementById('rb-login'), h = document.getElementById('rb-header').offsetHeight;
+      if (overlay && h) overlay.style.top = h + 'px';
+    }
+    _hideLogin() { document.getElementById('rb-login')?.classList.remove('open'); }
+
+    // ─── Historial del usuario (chat privado) ─────────────────────
+    _resetChat() {
+      if (!this.elements) return;
+      this.elements.messages.innerHTML = '';
+      this.messages = [];
+      this.sessionId = this._newSessionId();
+      this._appendMessage('bot', this.config.welcomeMessage);
+      this._renderSuggestions();
+    }
+    _closeHistory() { document.getElementById('rb-history')?.classList.remove('open'); }
+    async _openHistory() {
+      const panel = document.getElementById('rb-history'), list = document.getElementById('rb-history-list');
+      panel.style.top = document.getElementById('rb-header').offsetHeight + 'px';
+      list.innerHTML = '<div class="rb-history-empty">Cargando…</div>';
+      panel.classList.add('open');
+      try {
+        const res = await this._fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/conversations`,
+          { headers: this.config.apiKey ? { 'X-API-Key': this.config.apiKey } : {} });
+        if (!res.ok) throw new Error();
+        const convs = await res.json();
+        list.innerHTML = convs.length ? convs.map(c =>
+          `<button type="button" class="rb-history-item" data-id="${this._escapeHtml(c.id)}"><span class="t">${this._escapeHtml(c.title)}</span>` +
+          `<span class="d">${this._escapeHtml(new Date(c.last_activity).toLocaleString('es'))} · ${c.total_messages} mensajes</span></button>`
+        ).join('') : '<div class="rb-history-empty">Todavía no tenés conversaciones guardadas.</div>';
+      } catch (e) {
+        if (this.token) list.innerHTML = '<div class="rb-history-empty">No se pudo cargar el historial. Probá de nuevo.</div>';
+      }
+    }
+    async _loadConversation(id) {
+      try {
+        const res = await this._fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/conversations/${encodeURIComponent(id)}`,
+          { headers: this.config.apiKey ? { 'X-API-Key': this.config.apiKey } : {} });
+        if (!res.ok) throw new Error();
+        const conv = await res.json();
+        this.elements.messages.innerHTML = '';
+        this.messages = [];
+        this.sessionId = conv.session_id;  // seguir escribiendo continúa ESTA conversación
+        try { sessionStorage.setItem('matriabot_session', conv.session_id); } catch (e) { /* ver _newSessionId */ }
+        conv.messages.forEach(m => this._appendMessage(m.role === 'assistant' ? 'bot' : 'user', m.content, [], false, false, m.created_at));
+        this._closeHistory();
+        this.elements.input.focus();
+      } catch (e) {
+        document.getElementById('rb-history-list').insertAdjacentHTML('afterbegin', '<div class="rb-history-empty">No se pudo abrir la conversación.</div>');
+      }
+    }
+    // Todos los pedidos al chat pasan por acá: agrega el token y, si el servidor responde 401
+    // (sesión vencida o inexistente), vuelve a pedir el ingreso.
+    async _fetch(url, opts = {}) {
+      const headers = { ...(opts.headers || {}) };
+      if (this.token) headers['Authorization'] = 'Bearer ' + this.token;
+      const res = await fetch(url, { ...opts, headers });
+      if (res.status === 401 && this.config.requireLogin) {
+        this._saveToken(null);
+        this._showLogin('Tu sesión venció. Ingresá de nuevo.');
+      }
+      return res;
+    }
+    _loginHtml() {
+      if (!this.config.requireLogin) return '';
+      return `
+        <div id="rb-login" role="group" aria-label="Ingreso al chat">
+          <form id="rb-login-form" autocomplete="on">
+            <div id="rb-login-title">Este asistente es privado</div>
+            <p>Ingresá con tu usuario y contraseña.</p>
+            <label for="rb-login-user">Usuario</label>
+            <input type="text" id="rb-login-user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="100" required>
+            <label for="rb-login-pass">Contraseña</label>
+            <input type="password" id="rb-login-pass" name="password" autocomplete="current-password" maxlength="128" required>
+            <div id="rb-login-error" role="alert"></div>
+            <button type="submit" id="rb-login-submit">Ingresar</button>
+            <div id="rb-login-note">Tus conversaciones quedan registradas y pueden ser revisadas por los administradores del servicio.</div>
+          </form>
+        </div>
+        <div id="rb-history" role="group" aria-label="Mis conversaciones">
+          <div id="rb-history-top">
+            <strong>Mis conversaciones</strong>
+            <button type="button" id="rb-history-new">＋ Nueva</button>
+            <button type="button" id="rb-history-close">Cerrar</button>
+          </div>
+          <div id="rb-history-list"></div>
+        </div>`;
+    }
+    _bindLogin() {
+      if (!this.config.requireLogin) return;
+      document.getElementById('rb-logout')?.addEventListener('click', () => { this._saveToken(null); this._showLogin(''); });
+      document.getElementById('rb-history-btn')?.addEventListener('click', () => this._openHistory());
+      document.getElementById('rb-history-close')?.addEventListener('click', () => this._closeHistory());
+      document.getElementById('rb-history-new')?.addEventListener('click', () => { this._resetChat(); this._closeHistory(); });
+      document.getElementById('rb-history-list')?.addEventListener('click', ev => {
+        const item = ev.target.closest('.rb-history-item');
+        if (item) this._loadConversation(item.dataset.id);
+      });
+      document.getElementById('rb-login-form').addEventListener('submit', async ev => {
+        ev.preventDefault();
+        const btn = document.getElementById('rb-login-submit'), err = document.getElementById('rb-login-error');
+        btn.disabled = true; err.textContent = '';
+        try {
+          const headers = { 'Content-Type': 'application/json' };
+          if (this.config.apiKey) headers['X-API-Key'] = this.config.apiKey;
+          const res = await fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/login`, {
+            method: 'POST', headers,
+            body: JSON.stringify({
+              username: document.getElementById('rb-login-user').value,
+              password: document.getElementById('rb-login-pass').value,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) { err.textContent = data.detail || 'No se pudo ingresar. Probá de nuevo.'; return; }
+          document.getElementById('rb-login-pass').value = '';
+          this._saveToken(data.token);
+          this._hideLogin();
+          this.elements.input.focus();
+        } catch (e) {
+          err.textContent = 'No se pudo conectar. Probá de nuevo en unos minutos.';
+        } finally { btn.disabled = false; }
+      });
+      this._saveToken(this.token);  // muestra "Salir" si ya había sesión en esta pestaña
+      if (!this.token) this._showLogin('');
     }
 
     _getSessionId() {
       let sid = sessionStorage.getItem('matriabot_session');
-      if (!sid) {
-        sid = 'sess_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
-        sessionStorage.setItem('matriabot_session', sid);
-      }
+      if (!sid) sid = this._newSessionId();
+      return sid;
+    }
+    _newSessionId() {
+      const sid = 'sess_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      try { sessionStorage.setItem('matriabot_session', sid); } catch (e) { /* sin storage: dura lo que la página */ }
       return sid;
     }
 
@@ -382,6 +581,7 @@
               <div id="rb-bot-name">${this._escapeHtml(this.config.botName)}</div>
               <div id="rb-status"><span class="rb-dot"></span> En línea</div>
             </div>
+            ${this.config.requireLogin ? '<button type="button" id="rb-history-btn" title="Mis conversaciones" aria-label="Mis conversaciones">🕘</button><button type="button" id="rb-logout" aria-label="Cerrar sesión">Salir</button>' : ''}
             ${this._helpButtonHtml()}
             <button id="rb-close-btn" aria-label="Cerrar">✕</button>
           </div>
@@ -404,6 +604,7 @@
           </div>
 
           ${this._footerHtml()}
+          ${this._loginHtml()}
         </div>
       `;
       document.body.appendChild(container);
@@ -495,9 +696,13 @@
     open() {
       this.isOpen = true;
       this.elements.window.classList.add('open');
+      this._positionLogin();
       this.elements.triggerIcon.innerHTML = '✕';
       this.elements.badge.style.display = 'none';
-      setTimeout(() => this.elements.input.focus(), 300);
+      setTimeout(() => {
+        const login = document.getElementById('rb-login');
+        (login && login.classList.contains('open') ? document.getElementById('rb-login-user') : this.elements.input).focus();
+      }, 300);
     }
 
     close() {
@@ -519,7 +724,7 @@
       try {
         const headers = { 'Content-Type': 'application/json' };
         if (this.config.apiKey) headers['X-API-Key'] = this.config.apiKey;
-        const res = await fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}`, {
+        const res = await this._fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}`, {
           method: 'POST',
           headers,
           body: JSON.stringify({ message: text, session_id: this.sessionId }),
@@ -572,7 +777,7 @@
         formData.append('session_id', this.sessionId);
         const headers = {};
         if (this.config.apiKey) headers['X-API-Key'] = this.config.apiKey;
-        const res = await fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/upload`, {
+        const res = await this._fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/upload`, {
           method: 'POST', headers, body: formData,
         });
         const data = await res.json();
@@ -589,11 +794,11 @@
       }
     }
 
-    _appendMessage(role, content, sources = [], isError = false, suggestContact = false) {
+    _appendMessage(role, content, sources = [], isError = false, suggestContact = false, at = null) {
       const el = document.createElement('div');
       el.className = `rb-msg ${role}`;
 
-      const time = new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+      const time = (at ? new Date(at) : new Date()).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
       const sourcesHtml = sources.length
         ? `<div class="rb-sources">${sources.map(s => `<span class="rb-source-tag">📎 ${this._escapeHtml(s)}</span>`).join('')}</div>`
         : '';
@@ -659,7 +864,7 @@
       try {
         const headers = { 'Content-Type': 'application/json' };
         if (this.config.apiKey) headers['X-API-Key'] = this.config.apiKey;
-        const res = await fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/contact-request`, {
+        const res = await this._fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/contact-request`, {
           method: 'POST', headers,
           body: JSON.stringify({ name, email: email || null, phone: phone || null, question, session_id: this.sessionId }),
         });
@@ -820,7 +1025,7 @@
       try {
         const headers = {};
         if (this.config.apiKey) headers['X-API-Key'] = this.config.apiKey;
-        const res = await fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/forms/${form.id}/submit`, {
+        const res = await this._fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}/forms/${form.id}/submit`, {
           method: 'POST', headers, body: fd,
         });
         const data = await res.json();
