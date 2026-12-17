@@ -421,6 +421,32 @@ y el chat solo funciona desde los dominios permitidos por esa key.
 
 ---
 
+### 15.1 Guía del sitio (el bot señala y lleva por la página)
+
+Para bots que explican cómo usar un sitio. En **Embed → 🧭 Guía del sitio** se carga una lista de
+destinos del sitio y se activa la casilla. Cuando el usuario pregunta cómo hacer algo, el bot contesta
+y aparece debajo el botón **🧭 Mostrame en la página**: al tocarlo, el chat se esconde y el widget
+resalta cada elemento con un globo de explicación (Anterior / Siguiente), yendo de una página a otra
+si hace falta, y la charla se mantiene al cambiar de página.
+
+Cada destino tiene:
+- **Título:** nombre del lugar (ej: «Botón Solicitar turno»).
+- **Página:** ruta dentro del sitio, que empiece con `/` (ej: `/tramites`, `/#/turnos`). No se
+  aceptan direcciones de otros sitios.
+- **Selector CSS (opcional):** el elemento a resaltar (ej: `#btn-turno`). Sin selector, el bot solo
+  lleva a la página. Se obtiene con el navegador: clic derecho sobre el elemento → Inspeccionar → copiar selector.
+- **Descripción:** para qué sirve, para que el bot sepa cuándo mencionarlo.
+
+Importante:
+- El widget tiene que estar instalado en **todas** las páginas del sitio; si no, el recorrido se corta al cambiar de página.
+- El bot solo usa los destinos de la lista (no inventa) y nunca hace clic ni completa formularios por el usuario.
+  Si la persona toca el elemento señalado, la guía pasa sola al paso siguiente.
+- Si un elemento no aparece (el sitio cambió), el globo muestra igual la indicación con un aviso.
+  Conviene revisar los selectores cuando se rediseña el sitio.
+- Pueden editarlo también los usuarios asignados al bot.
+
+---
+
 ## 16. Logos institucionales (superadmin)
 
 En **Proveedores de IA → Marca institucional**:

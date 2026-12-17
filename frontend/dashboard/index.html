@@ -892,6 +892,31 @@
             </div>
           </div>
         </div>
+        <div class="panel" id="siteguide-panel">
+          <div class="panel-header"><span class="panel-title">🧭 Guía del sitio</span></div>
+          <div class="panel-body">
+            <p style="font-size:13px;color:var(--text2);margin-bottom:12px">
+              Para bots que explican cómo usar un sitio: cuando el usuario pregunta cómo hacer algo, el bot
+              puede ir señalando en pantalla los botones o secciones del sitio y llevarlo de una página a otra.
+              Cargá acá los lugares del sitio que el bot conoce. El widget tiene que estar instalado en todas las páginas del sitio.
+              El bot solo usa los destinos de esta lista; nunca hace clic por el usuario.
+            </p>
+            <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:12px">
+              <input type="checkbox" id="siteguide-enabled"> Activar la guía del sitio en este bot
+            </label>
+            <div id="siteguide-rows"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button class="btn btn-secondary btn-sm" onclick="addSiteGuideRow()">+ Agregar destino</button>
+              <button class="btn btn-primary btn-sm" onclick="saveSiteGuide()">💾 Guardar guía</button>
+            </div>
+            <p class="form-hint" style="margin-top:8px">
+              <b>Página</b>: ruta dentro del sitio, que empiece con / (ej: <code>/tramites</code> o <code>/#/turnos</code>).
+              <b>Selector CSS</b> (opcional): el elemento a resaltar (ej: <code>#btn-turno</code> o <code>.menu a[href="/contacto"]</code>);
+              sin selector, el bot solo lleva a la página. <b>Descripción</b>: para qué sirve, para que el bot sepa cuándo mencionarlo.
+              Se admiten hasta 60 destinos.
+            </p>
+          </div>
+        </div>
       </div>
 
       <!-- Tab: Stats -->
@@ -2823,7 +2848,71 @@ async function updateEmbedCodes(botId) {
     currentWidgetConfig = bot.widget_config || {};
     document.getElementById('widget-color').value = currentWidgetConfig.primary_color || '#6c63ff';
     document.getElementById('widget-color-2').value = currentWidgetConfig.secondary_color || '#a78bfa';
+    loadSiteGuide();
   } catch(e) { /* si falla, quedan los valores por defecto de los inputs */ }
+}
+
+// ─── Guía del sitio (widget_config.site_guide) ─────────────────
+function addSiteGuideRow(t = {}) {
+  const box = document.getElementById('siteguide-rows');
+  const row = document.createElement('div');
+  row.className = 'siteguide-row';
+  row.style.cssText = 'display:grid;grid-template-columns:1.2fr 1fr 1.2fr 2fr auto;gap:6px;margin-bottom:6px;align-items:center';
+  row.dataset.id = t.id || '';
+  const mk = (ph, val, maxlen, key) => {
+    const i = document.createElement('input');
+    i.className = 'form-input'; i.placeholder = ph; i.value = val || ''; i.maxLength = maxlen; i.dataset.key = key;
+    return i;
+  };
+  row.append(
+    mk('Título (ej: Botón Solicitar turno)', t.title, 100, 'title'),
+    mk('Página (ej: /tramites)', t.page, 200, 'page'),
+    mk('Selector CSS (opcional)', t.selector, 200, 'selector'),
+    mk('Descripción: para qué sirve', t.description, 300, 'description'),
+  );
+  const del = document.createElement('button');
+  del.className = 'btn btn-secondary btn-sm'; del.type = 'button'; del.textContent = '✕'; del.title = 'Quitar';
+  del.onclick = () => row.remove();
+  row.appendChild(del);
+  box.appendChild(row);
+}
+
+function loadSiteGuide() {
+  const g = (currentWidgetConfig && currentWidgetConfig.site_guide) || {};
+  document.getElementById('siteguide-enabled').checked = !!g.enabled;
+  document.getElementById('siteguide-rows').innerHTML = '';
+  (g.targets || []).forEach(addSiteGuideRow);
+  if (!(g.targets || []).length) addSiteGuideRow();
+}
+
+function siteGuideSlug(title, used) {
+  const base = (title || 'destino').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'destino';
+  let id = base, n = 2;
+  while (used.has(id)) id = `${base.slice(0, 30)}-${n++}`;
+  used.add(id);
+  return id;
+}
+
+async function saveSiteGuide() {
+  const rows = [...document.querySelectorAll('#siteguide-rows .siteguide-row')];
+  const used = new Set(rows.map(r => r.dataset.id).filter(Boolean));
+  const targets = [];
+  for (const r of rows) {
+    const v = k => r.querySelector(`[data-key="${k}"]`).value.trim();
+    if (!v('title') && !v('page') && !v('selector') && !v('description')) continue;  // fila vacía
+    targets.push({
+      id: r.dataset.id || siteGuideSlug(v('title'), used),
+      title: v('title'), page: v('page'), selector: v('selector'), description: v('description'),
+    });
+  }
+  const merged = { ...currentWidgetConfig, site_guide: { enabled: document.getElementById('siteguide-enabled').checked, targets } };
+  try {
+    await api(`/api/v1/chatbots/${currentBotId}`, 'PATCH', { widget_config: merged });
+    currentWidgetConfig = merged;
+    loadSiteGuide();
+    toast(targets.length && merged.site_guide.enabled ? 'Guía del sitio guardada' : 'Guía guardada (desactivada o sin destinos)', 'success');
+  } catch(e) { toast(e.message, 'error'); }
 }
 
 async function saveWidgetColors() {

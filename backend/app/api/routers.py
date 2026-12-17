@@ -39,7 +39,7 @@ from app.core.security import (
 )
 from app.core.config import settings
 from app.core.net import get_client_ip, valid_ip
-from app.services import chat_login
+from app.services import chat_login, site_guide
 from app.core.crypto import encrypt_secret, decrypt_secret, scrub_secrets
 from app.services.bot_keys import BotUnavailable, MSG_UNAVAILABLE, month_usage, current_month, record_usage
 from app.services.chat_service import ChatService
@@ -77,6 +77,7 @@ class ChatRequest(BaseModel):
     message: str
     session_id: str
     user_identifier: Optional[str] = None
+    page_path: Optional[str] = None  # ruta de la página del sitio donde está el widget (guía del sitio)
 
 
 class ContactRequestCreate(BaseModel):
@@ -655,6 +656,12 @@ async def update_chatbot(bot_id: str, data: ChatbotUpdate, payload: dict = Depen
         disallowed = set(updates) - ASSIGNEE_EDITABLE_FIELDS
         if disallowed:
             raise HTTPException(403, f"No tenés permiso para editar: {', '.join(sorted(disallowed))}")
+    if isinstance(updates.get("widget_config"), dict) and "site_guide" in updates["widget_config"]:
+        try:
+            updates["widget_config"] = {**updates["widget_config"],
+                                        "site_guide": site_guide.normalize_guide(updates["widget_config"]["site_guide"])}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     if "require_login" in updates and payload["role"] not in ("superadmin", "admin"):
         # Decide quién puede hablar con el bot: igual que el límite de gasto, no lo toca un operator (ni siendo dueño)
         raise HTTPException(403, "Solo un administrador puede activar o desactivar el login del chat")
@@ -1010,6 +1017,7 @@ async def get_widget_script(bot_id: str, request: Request, key: Optional[str] = 
         "primaryColor": widget_config.get("primary_color", "#6c63ff"),
         "secondaryColor": widget_config.get("secondary_color", "#a78bfa"),
         "position": widget_config.get("position", "bottom-right"),
+        "siteGuide": site_guide.public_targets(widget_config),  # guía del sitio: id → {title, page, selector} o null
         "requireLogin": bool(bot.require_login),  # chat privado: el widget pide usuario y contraseña antes de conversar
         "apiKey": key,  # si el bot tiene API keys activas, esta se manda como X-API-Key en cada mensaje
     }).replace("</", "<\\/")
@@ -3008,6 +3016,7 @@ async def chat_api(
             ip_address=get_client_ip(request),
             user_agent=request.headers.get("user-agent"),
             chat_user_id=chat_user.id if chat_user else None,
+            page_path=data.page_path,
         )
         return result
     except BotUnavailable as e:

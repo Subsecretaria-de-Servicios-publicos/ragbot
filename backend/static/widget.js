@@ -333,6 +333,29 @@
     .rb-history-item .d { display: block; font-size: 11px; color: #888; margin-top: 3px; }
     .rb-history-empty { text-align: center; color: #888; font-size: 13px; padding: 24px 0; }
     #rb-footer-logo { max-height: 26px; max-width: 75%; width: auto; object-fit: contain; display: block; }
+
+    /* Guía del sitio: foco sobre un elemento de la página + globo con la indicación */
+    .rb-guide-btn { display: inline-block; margin-top: 8px; border: 1px solid var(--rb-color, #6c63ff); background: #fff;
+      color: var(--rb-color, #6c63ff); border-radius: 16px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+      font-family: inherit; cursor: pointer; line-height: 1.3; }
+    .rb-guide-btn:hover { background: var(--rb-color, #6c63ff); color: #fff; }
+    #rb-tour-spot { position: fixed; z-index: 1000000; pointer-events: none; border-radius: 8px;
+      box-shadow: 0 0 0 9999px rgba(15,15,30,0.55), 0 0 0 3px var(--rb-color, #6c63ff);
+      transition: top .25s, left .25s, width .25s, height .25s; }
+    #rb-tour-tip { position: fixed; z-index: 1000001; width: 300px; max-width: calc(100vw - 24px); background: #fff; color: #222;
+      border-radius: 12px; padding: 14px; box-shadow: 0 8px 32px rgba(0,0,0,0.35); font: 14px/1.45 'Inter', sans-serif;
+      text-align: left; box-sizing: border-box; }
+    #rb-tour-tip * { box-sizing: border-box; font-family: inherit; }
+    #rb-tour-tip .rb-tour-count { font-size: 11px; color: #888; margin-bottom: 4px; }
+    #rb-tour-tip .rb-tour-title { font-weight: 600; margin: 0 0 4px; font-size: 14px; color: #222; }
+    #rb-tour-tip .rb-tour-text { margin: 0; font-size: 14px; color: #333; overflow-wrap: anywhere; }
+    #rb-tour-tip .rb-tour-note { margin: 6px 0 0; font-size: 12px; color: #b45309; }
+    #rb-tour-tip .rb-tour-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    #rb-tour-tip button { border: none; border-radius: 14px; padding: 6px 12px !important; margin: 0 !important; font-size: 12px;
+      font-weight: 600; cursor: pointer; line-height: 1.3; height: auto; width: auto; min-width: 0; background: #eee; color: #444; }
+    #rb-tour-tip button.primary { background: var(--rb-color, #6c63ff); color: #fff; }
+    #rb-tour-tip button:disabled { opacity: .4; cursor: default; }
+    #rb-tour-tip button.link { background: transparent; color: #666; text-decoration: underline; }
   `;
 
   // ─── Matriabot Widget Class ────────────────────────────────────
@@ -359,6 +382,8 @@
         showBranding: config.showBranding !== false,
         apiKey: config.apiKey || null,
         requireLogin: !!config.requireLogin,  // chat privado: pide usuario y contraseña antes de conversar
+        // Guía del sitio: id → {title, page, selector}. null = el bot no guía por la página.
+        siteGuide: (config.siteGuide && typeof config.siteGuide === 'object') ? config.siteGuide : null,
       };
       this.sessionId = this._getSessionId();
       this.token = this._loadToken();
@@ -409,6 +434,7 @@
     // ─── Historial del usuario (chat privado) ─────────────────────
     _resetChat() {
       if (!this.elements) return;
+      this._endTour(false);
       this.elements.messages.innerHTML = '';
       this.messages = [];
       this.sessionId = this._newSessionId();
@@ -621,8 +647,10 @@
     }
 
     _addWelcomeMessage() {
+      if (this._restoreMessages()) { this._resumeTour(); return; }
       this._appendMessage('bot', this.config.welcomeMessage);
       this._renderSuggestions();
+      this._resumeTour();
       // Show badge after 2s
       setTimeout(() => {
         this.elements.badge.style.display = 'flex';
@@ -727,7 +755,7 @@
         const res = await this._fetch(`${this.config.apiUrl}/api/v1/chat/${this.config.botId}`, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ message: text, session_id: this.sessionId }),
+          body: JSON.stringify({ message: text, session_id: this.sessionId, page_path: this.config.siteGuide ? this._currentPage() : undefined }),
         });
 
         // Si la respuesta no es JSON válido (ej. una página de error de un proxy por timeout),
@@ -741,7 +769,7 @@
           this._appendMessage('bot', data.detail || 'Error del servidor', [], true, true);
           return;
         }
-        this._appendMessage('bot', data.answer, data.sources || [], false, data.suggest_contact);
+        this._appendMessage('bot', data.answer, data.sources || [], false, data.suggest_contact, null, data.guide || null);
       } catch(err) {
         this._hideTyping();
         // Fallo de red o respuesta no-JSON (ej. timeout del proxy): mensaje genérico, nunca el
@@ -794,7 +822,7 @@
       }
     }
 
-    _appendMessage(role, content, sources = [], isError = false, suggestContact = false, at = null) {
+    _appendMessage(role, content, sources = [], isError = false, suggestContact = false, at = null, guide = null) {
       const el = document.createElement('div');
       el.className = `rb-msg ${role}`;
 
@@ -803,18 +831,24 @@
         ? `<div class="rb-sources">${sources.map(s => `<span class="rb-source-tag">📎 ${this._escapeHtml(s)}</span>`).join('')}</div>`
         : '';
       const contactHtml = suggestContact ? this._contactChipsHtml() : '';
+      const steps = this._validSteps(guide);
+      const guideHtml = steps.length
+        ? `<button type="button" class="rb-guide-btn">🧭 Mostrame en la página${steps.length > 1 ? ` (${steps.length} pasos)` : ''}</button>`
+        : '';
 
       el.innerHTML = `
         <div class="rb-msg-avatar">${role === 'bot' ? this._avatarHtml(this.config.botAvatar) : '👤'}</div>
         <div class="rb-msg-content">
-          <div class="rb-bubble${isError ? ' style="background:#fff0f0;color:#ef4444"' : ''}">${this._renderMessageContent(content)}${sourcesHtml}</div>
+          <div class="rb-bubble${isError ? ' style="background:#fff0f0;color:#ef4444"' : ''}">${this._renderMessageContent(content)}${sourcesHtml}${guideHtml}</div>
           <div class="rb-time">${time}</div>
           ${contactHtml}
         </div>`;
 
       this.elements.messages.appendChild(el);
       this.elements.messages.scrollTop = this.elements.messages.scrollHeight;
-      this.messages.push({ role, content, time });
+      this.messages.push({ role, content, time, at: (at ? new Date(at) : new Date()).toISOString(), guide: steps.length ? steps : null });
+      this._persistMessages();
+      el.querySelector('.rb-guide-btn')?.addEventListener('click', () => this._startTour(steps));
 
       // El chip "Formulario" se arma dinámicamente (no existe al bindear _bindEvents).
       el.querySelector('.rb-contact-form-btn')?.addEventListener('click', () => this._openContactForm());
@@ -1084,6 +1118,236 @@
       const url = this.config.orgLogoUrl;
       const src = url.startsWith('/') ? this.config.apiUrl + url : url;
       return `<img id="rb-org-logo" src="${this._escapeHtml(src)}" alt="Logo del organismo">`;
+    }
+
+    // ─── Guía del sitio ───────────────────────────────────────────
+    // El bot devuelve pasos {target, text}; cada target es un id del mapa que cargó el admin
+    // (config.siteGuide). Acá se resuelve a página + selector. Solo se navega a rutas del mismo
+    // sitio y nunca se hace clic por el usuario: el widget señala, la persona actúa.
+    _msgKey() { return 'matriabot_msgs_' + this.config.botId; }
+    _tourKey() { return 'matriabot_tour_' + this.config.botId; }
+    _currentPage() { return (location.pathname || '/') + (location.hash || ''); }
+
+    _validSteps(steps) {
+      if (!this.config.siteGuide || !Array.isArray(steps)) return [];
+      return steps.filter(s => s && typeof s.target === 'string' && Object.prototype.hasOwnProperty.call(this.config.siteGuide, s.target))
+                  .slice(0, 8).map(s => ({ target: s.target, text: String(s.text || '').slice(0, 300) }));
+    }
+
+    // Con la guía activa la charla sobrevive a cambiar de página (solo en esta pestaña).
+    _persistMessages() {
+      if (!this.config.siteGuide) return;
+      try { sessionStorage.setItem(this._msgKey(), JSON.stringify(this.messages.slice(-40))); } catch (e) { /* sin storage */ }
+    }
+    _restoreMessages() {
+      if (!this.config.siteGuide) return false;
+      let saved;
+      try { saved = JSON.parse(sessionStorage.getItem(this._msgKey()) || '[]'); } catch (e) { return false; }
+      if (!Array.isArray(saved) || saved.length < 2) return false;
+      this.elements.messages.innerHTML = '';
+      this.messages = [];
+      saved.forEach(m => {
+        if (m && (m.role === 'bot' || m.role === 'user') && typeof m.content === 'string') {
+          this._appendMessage(m.role, m.content, [], false, false, m.at || null, m.guide || null);
+        }
+      });
+      return true;
+    }
+
+    _onPage(page) {
+      let u;
+      try { u = new URL(page, location.origin); } catch (e) { return true; }
+      const norm = p => (p.replace(/\/+$/, '') || '/');
+      if (norm(u.pathname) !== norm(location.pathname)) return false;
+      if (u.search && u.search !== location.search) return false;
+      if (u.hash && u.hash !== location.hash) return false;
+      return true;
+    }
+
+    _saveTour() {
+      if (!this._tour) return;
+      try { sessionStorage.setItem(this._tourKey(), JSON.stringify({ ...this._tour, ts: Date.now() })); } catch (e) { /* sin storage */ }
+    }
+
+    _startTour(steps) {
+      steps = this._validSteps(steps);
+      if (!steps.length) return;
+      this._endTour(false);
+      this._tour = { steps, i: 0, navigated: -1 };
+      this._saveTour();
+      this.close();
+      this._runStep();
+    }
+
+    _resumeTour() {
+      if (!this.config.siteGuide || this._tour) return;
+      let st;
+      try { st = JSON.parse(sessionStorage.getItem(this._tourKey()) || 'null'); } catch (e) { return; }
+      if (!st || !Array.isArray(st.steps) || Date.now() - (st.ts || 0) > 30 * 60 * 1000) return;
+      st.steps = this._validSteps(st.steps);
+      if (!st.steps.length || !(st.i >= 0 && st.i < st.steps.length)) return;
+      this._tour = st;
+      this._runStep();
+    }
+
+    _endTour(reopenChat) {
+      this._tourToken = (this._tourToken || 0) + 1;  // invalida esperas pendientes
+      this._tour = null;
+      try { sessionStorage.removeItem(this._tourKey()); } catch (e) { /* sin storage */ }
+      document.getElementById('rb-tour-spot')?.remove();
+      document.getElementById('rb-tour-tip')?.remove();
+      if (this._tourEl && this._tourClick) this._tourEl.removeEventListener('click', this._tourClick, true);
+      this._tourEl = this._tourClick = null;
+      if (this._tourReflow) {
+        window.removeEventListener('scroll', this._tourReflow, true);
+        window.removeEventListener('resize', this._tourReflow);
+        this._tourReflow = null;
+      }
+      if (this._tourKeys) { document.removeEventListener('keydown', this._tourKeys, true); this._tourKeys = null; }
+      if (reopenChat && this.elements && !this.isOpen) this.open();
+    }
+
+    _tourGo(delta) {
+      if (!this._tour) return;
+      const n = this._tour.i + delta;
+      if (n < 0) return;
+      if (n >= this._tour.steps.length) { this._endTour(true); return; }
+      this._tour.i = n;
+      this._saveTour();
+      this._runStep();
+    }
+
+    async _runStep() {
+      const st = this._tour;
+      if (!st) return;
+      const token = this._tourToken = (this._tourToken || 0) + 1;
+      const step = st.steps[st.i];
+      const t = this.config.siteGuide && this.config.siteGuide[step.target];
+      if (!t) { this._tourGo(1); return; }
+
+      let note = '';
+      if (t.page && !this._onPage(t.page)) {
+        if (st.navigated !== st.i) {
+          // Se guarda el paso antes de salir: el widget lo retoma al cargar la otra página.
+          st.navigated = st.i;
+          this._saveTour();
+          let target;
+          try { target = new URL(t.page, location.origin); } catch (e) { target = null; }
+          if (target && target.origin === location.origin) {
+            const sameDoc = target.pathname === location.pathname && target.search === location.search;
+            location.assign(target.href);
+            // Cambio solo de #hash (o SPA sin recarga): el script sigue vivo, se continúa en el lugar.
+            if (sameDoc) setTimeout(() => { if (this._tourToken === token) this._runStep(); }, 500);
+            return;
+          }
+        }
+        note = 'No pude abrir esa página automáticamente.';
+      }
+
+      let el = null;
+      if (t.selector) {
+        el = await this._waitForEl(t.selector, token);
+        if (this._tourToken !== token || !this._tour) return;  // se cerró o cambió de paso mientras esperaba
+        if (!el && !note) note = 'No encontré ese elemento en esta pantalla.';
+      }
+      this._showStep(step, t, el, note);
+    }
+
+    _findVisible(selector) {
+      let el = null;
+      try { el = document.querySelector(selector); } catch (e) { return null; }
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return (r.width > 0 && r.height > 0) ? el : null;
+    }
+    _waitForEl(selector, token) {
+      return new Promise(resolve => {
+        const t0 = Date.now();
+        const tick = () => {
+          const el = this._findVisible(selector);
+          if (el || Date.now() - t0 > 5000 || this._tourToken !== token) return resolve(el);
+          setTimeout(tick, 250);  // en una SPA el elemento puede tardar en dibujarse
+        };
+        tick();
+      });
+    }
+
+    _showStep(step, t, el, note) {
+      const st = this._tour;
+      if (!st) return;
+      // limpiar el paso anterior (sin cerrar la guía)
+      document.getElementById('rb-tour-spot')?.remove();
+      document.getElementById('rb-tour-tip')?.remove();
+      if (this._tourEl && this._tourClick) this._tourEl.removeEventListener('click', this._tourClick, true);
+      this._tourEl = this._tourClick = null;
+
+      this.close();
+      const total = st.steps.length;
+      const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+
+      const tip = mk('div'); tip.id = 'rb-tour-tip'; tip.setAttribute('role', 'dialog'); tip.setAttribute('aria-live', 'polite');
+      tip.style.setProperty('--rb-color', this.config.primaryColor);
+      if (total > 1) tip.appendChild(mk('div', 'rb-tour-count', `Paso ${st.i + 1} de ${total}`));
+      tip.appendChild(mk('p', 'rb-tour-title', t.title));
+      if (step.text) tip.appendChild(mk('p', 'rb-tour-text', step.text));
+      if (note) tip.appendChild(mk('p', 'rb-tour-note', note));
+      const actions = mk('div', 'rb-tour-actions');
+      const prev = mk('button', '', '◀ Anterior'); prev.type = 'button'; prev.disabled = st.i === 0;
+      prev.addEventListener('click', () => this._tourGo(-1));
+      const next = mk('button', 'primary', st.i === total - 1 ? 'Terminar' : 'Siguiente ▶'); next.type = 'button';
+      next.addEventListener('click', () => this._tourGo(1));
+      const chat = mk('button', 'link', '💬 Volver al chat'); chat.type = 'button';
+      chat.addEventListener('click', () => this._endTour(true));
+      if (total > 1) actions.appendChild(prev);
+      actions.appendChild(next); actions.appendChild(chat);
+      tip.appendChild(actions);
+      document.body.appendChild(tip);
+
+      const reflow = () => {
+        const tipEl = document.getElementById('rb-tour-tip'), spot = document.getElementById('rb-tour-spot');
+        if (!tipEl) return;
+        const vw = window.innerWidth, vh = window.innerHeight, tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+        if (!el || !document.contains(el)) {
+          tipEl.style.left = Math.max(12, (vw - tw) / 2) + 'px';
+          tipEl.style.top = Math.max(12, vh - th - 24) + 'px';
+          return;
+        }
+        const r = el.getBoundingClientRect(), pad = 6;
+        if (spot) {
+          spot.style.left = (r.left - pad) + 'px'; spot.style.top = (r.top - pad) + 'px';
+          spot.style.width = (r.width + pad * 2) + 'px'; spot.style.height = (r.height + pad * 2) + 'px';
+        }
+        let top = r.bottom + pad + 10;
+        if (top + th > vh - 8) top = r.top - pad - 10 - th;           // no entra abajo: va arriba
+        if (top < 8) top = Math.min(Math.max(8, vh - th - 8), r.bottom - th - 8);  // elemento muy alto: dentro de la pantalla
+        tipEl.style.top = Math.max(8, top) + 'px';
+        tipEl.style.left = Math.min(Math.max(12, r.left), Math.max(12, vw - tw - 12)) + 'px';
+      };
+
+      if (el) {
+        const spot = mk('div'); spot.id = 'rb-tour-spot'; spot.style.setProperty('--rb-color', this.config.primaryColor);
+        document.body.appendChild(spot);
+        try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { el.scrollIntoView(); }
+        // Si la persona hace clic en el elemento señalado, el paso se da por cumplido y se pasa al siguiente.
+        this._tourEl = el;
+        this._tourClick = () => {
+          if (!this._tour) return;
+          if (this._tour.i + 1 >= total) { this._endTour(false); return; }
+          this._tour.i += 1; this._saveTour();
+          const token = this._tourToken;
+          setTimeout(() => { if (this._tour && this._tourToken === token) this._runStep(); }, 600);
+        };
+        el.addEventListener('click', this._tourClick, true);
+      }
+      let raf = 0;
+      this._tourReflow = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; reflow(); }); };
+      window.addEventListener('scroll', this._tourReflow, true);
+      window.addEventListener('resize', this._tourReflow);
+      this._tourKeys = e => { if (e.key === 'Escape') this._endTour(true); };
+      document.addEventListener('keydown', this._tourKeys, true);
+      reflow();
+      setTimeout(reflow, 450);  // después del scroll suave
+      next.focus({ preventScroll: true });
     }
 
     _escapeHtml(str) {
